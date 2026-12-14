@@ -10,60 +10,48 @@ use jobseekr_domain::services::facets::compute_facets;
 use jobseekr_domain::services::filtering::filter_and_rank_jobs;
 
 fn generate_offers(count: usize) -> Vec<JobOffer> {
+    let now = Utc::now();
+    (0..count).map(|i| build_bench_offer(i, now)).collect()
+}
+
+fn build_bench_offer(i: usize, now: chrono::DateTime<Utc>) -> JobOffer {
     let platforms = Platform::all();
     let contracts = ContractType::all();
     let remotes = RemotePolicy::all();
     let levels = ExperienceLevel::all();
     let cities = ["Paris", "Lyon", "Nantes", "Toulouse", "Bordeaux", "Lille"];
-    let now = Utc::now();
-
-    (0..count)
-        .map(|i| {
-            let platform = platforms[i % platforms.len()];
-            let city = cities[i % cities.len()];
-            let title = if i % 3 == 0 {
-                format!("Senior Rust Backend Engineer #{i}")
-            } else if i % 3 == 1 {
-                format!("Fullstack TypeScript React Lead #{i}")
-            } else {
-                format!("Staff Platform Engineer Kubernetes #{i}")
-            };
-            JobOffer {
-                id: JobId::new_random(),
-                platform,
-                external_id: format!("ext-{i}"),
-                title,
-                company: Company {
-                    name: format!("FrenchTechCo {}", i % 120),
-                    logo_url: None,
-                    website: None,
-                    industry: Some("Software".to_string()),
-                },
-                description: "Développement systèmes distribués Rust, Axum, PostgreSQL, React, Docker."
-                    .to_string(),
-                location: Location::france(city),
-                contract_type: contracts[i % contracts.len()],
-                remote_policy: remotes[i % remotes.len()],
-                experience_level: levels[i % levels.len()],
-                salary: SalaryRange::new(
-                    Some(45_000 + ((i as u32 % 10) * 5_000)),
-                    Some(60_000 + ((i as u32 % 10) * 5_000)),
-                )
-                .ok(),
-                skills: vec![
-                    "Rust".to_string(),
-                    "PostgreSQL".to_string(),
-                    "React".to_string(),
-                ],
-                url: format!("https://example.fr/job/{i}"),
-                published_at: now,
-                scraped_at: now,
-                search_id: None,
-                search_criteria: None,
-                expires_at: None,
-            }
-        })
-        .collect()
+    let titles = [
+        "Senior Rust Backend Engineer",
+        "Fullstack TypeScript React Lead",
+        "Staff Platform Engineer Kubernetes",
+    ];
+    let min_sal = 45_000 + ((i as u32 % 10) * 5_000);
+    JobOffer {
+        id: JobId::new_random(),
+        platform: platforms[i % platforms.len()],
+        external_id: format!("ext-{i}"),
+        title: format!("{} #{i}", titles[i % titles.len()]),
+        company: Company {
+            name: format!("FrenchTechCo {}", i % 120),
+            logo_url: None,
+            website: None,
+            industry: Some("Software".to_string()),
+        },
+        description: "Développement systèmes distribués Rust, Axum, PostgreSQL, React, Docker."
+            .to_string(),
+        location: Location::france(cities[i % cities.len()]),
+        contract_type: contracts[i % contracts.len()],
+        remote_policy: remotes[i % remotes.len()],
+        experience_level: levels[i % levels.len()],
+        salary: SalaryRange::new(Some(min_sal), Some(min_sal + 15_000)).ok(),
+        skills: vec!["Rust".to_string(), "PostgreSQL".to_string(), "React".to_string()],
+        url: format!("https://example.fr/job/{i}"),
+        published_at: now,
+        scraped_at: now,
+        search_id: None,
+        search_criteria: None,
+        expires_at: None,
+    }
 }
 
 fn bench_domain(c: &mut Criterion) {

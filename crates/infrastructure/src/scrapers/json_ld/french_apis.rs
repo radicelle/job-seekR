@@ -50,22 +50,7 @@ fn parse_adzuna_item(
         .map(strip_html_tags)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| title.clone());
-    let city = item
-        .get("location")
-        .and_then(|l| l.get("display_name"))
-        .and_then(Value::as_str)
-        .map(normalize_ws)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "France".to_string());
     let contract_raw = item.get("contract_type").and_then(Value::as_str).unwrap_or_default();
-    let sal_min = item
-        .get("salary_min")
-        .and_then(Value::as_f64)
-        .map(|v| v.round().max(0.0) as u32);
-    let sal_max = item
-        .get("salary_max")
-        .and_then(Value::as_f64)
-        .map(|v| v.round().max(0.0) as u32);
     let url = item
         .get("redirect_url")
         .and_then(Value::as_str)
@@ -87,17 +72,40 @@ fn parse_adzuna_item(
         company_name,
         company_logo: None,
         description,
-        location: Location {
-            department: extract_dept_from_city(&city),
-            city,
-            region: None,
-            country: "France".to_string(),
-        },
-        salary: SalaryRange::new(sal_min, sal_max).ok().filter(|s| !s.is_empty()),
+        location: parse_adzuna_location(item),
+        salary: parse_adzuna_salary(item),
         url,
         published_at,
         scraped_at: now,
     }))
+}
+
+fn parse_adzuna_location(item: &Value) -> Location {
+    let city = item
+        .get("location")
+        .and_then(|l| l.get("display_name"))
+        .and_then(Value::as_str)
+        .map(normalize_ws)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "France".to_string());
+    Location {
+        department: extract_dept_from_city(&city),
+        city,
+        region: None,
+        country: "France".to_string(),
+    }
+}
+
+fn parse_adzuna_salary(item: &Value) -> Option<SalaryRange> {
+    let sal_min = item
+        .get("salary_min")
+        .and_then(Value::as_f64)
+        .map(|v| v.round().max(0.0) as u32);
+    let sal_max = item
+        .get("salary_max")
+        .and_then(Value::as_f64)
+        .map(|v| v.round().max(0.0) as u32);
+    SalaryRange::new(sal_min, sal_max).ok().filter(|s| !s.is_empty())
 }
 
 /// Extracts `JobOffer`s from France Travail's official API v2 (`/partenaire/offresdemploi/v2/offres/search`).
@@ -123,13 +131,7 @@ fn parse_ft_v2_item(item: &Value, idx: usize, now: DateTime<Utc>) -> Option<JobO
         .map(normalize_ws)
         .filter(|s| !s.is_empty())?;
     let id_str = value_id_str(item.get("id"), format!("ft-v2-{idx}"));
-    let company_name = item
-        .get("entreprise")
-        .and_then(|e| e.get("nom"))
-        .and_then(Value::as_str)
-        .map(normalize_ws)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Entreprise".to_string());
+    let company_name = parse_ft_company(item);
     let description = item
         .get("description")
         .and_then(Value::as_str)
@@ -138,7 +140,6 @@ fn parse_ft_v2_item(item: &Value, idx: usize, now: DateTime<Utc>) -> Option<JobO
         .unwrap_or_else(|| title.clone());
     let location = parse_ft_location(item);
     let contract_raw = item.get("typeContrat").and_then(Value::as_str).unwrap_or_default();
-    let explicit_skills = parse_ft_competences(item);
     let url = item
         .get("origineOffre")
         .and_then(|o| o.get("urlOrigine"))
@@ -159,7 +160,7 @@ fn parse_ft_v2_item(item: &Value, idx: usize, now: DateTime<Utc>) -> Option<JobO
         contract_type: ContractType::parse_loose(&format!("{contract_raw} {title}")),
         remote_policy: RemotePolicy::parse_loose(&format!("{title} {description}")),
         experience_level: ExperienceLevel::parse_loose(&format!("{title} {description}")),
-        skills: merge_json_skills(explicit_skills, &format!("{title} {description}")),
+        skills: merge_json_skills(parse_ft_competences(item), &format!("{title} {description}")),
         title,
         company_name,
         company_logo: None,
@@ -170,6 +171,15 @@ fn parse_ft_v2_item(item: &Value, idx: usize, now: DateTime<Utc>) -> Option<JobO
         published_at,
         scraped_at: now,
     }))
+}
+
+fn parse_ft_company(item: &Value) -> String {
+    item.get("entreprise")
+        .and_then(|e| e.get("nom"))
+        .and_then(Value::as_str)
+        .map(normalize_ws)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Entreprise".to_string())
 }
 
 fn parse_ft_location(item: &Value) -> Location {

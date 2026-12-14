@@ -12,26 +12,8 @@ use testcontainers::runners::AsyncRunner;
 use testcontainers_modules::postgres::Postgres;
 use uuid::Uuid;
 
-#[tokio::test]
-async fn postgres_testcontainer_persists_filters_and_deduplicates() {
-    let container = Postgres::default()
-        .start()
-        .await
-        .expect("start postgres testcontainer");
-    let host_port = container.get_host_port_ipv4(5432).await.expect("port");
-    let database_url = format!("postgres://postgres:postgres@127.0.0.1:{host_port}/postgres");
-
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&database_url)
-        .await
-        .expect("connect to postgres testcontainer");
-
-    let job_repo = PgJobRepository::new(pool.clone());
-    job_repo.run_migrations().await.expect("run migrations");
-
-    let now = Utc::now();
-    let mut offer1 = JobOffer {
+fn sample_pg_offer(now: chrono::DateTime<Utc>) -> JobOffer {
+    let mut offer = JobOffer {
         id: JobId::new_random(),
         platform: Platform::WelcomeToTheJungle,
         external_id: "wttj-1".to_string(),
@@ -56,10 +38,23 @@ async fn postgres_testcontainer_persists_filters_and_deduplicates() {
         search_criteria: None,
         expires_at: None,
     };
-    offer1.id = JobId::from_dedup_key(&offer1.dedup_key());
+    offer.id = JobId::from_dedup_key(&offer.dedup_key());
+    offer
+}
 
-    let upserted = job_repo.upsert_batch(&[offer1.clone()]).await.expect("upsert");
-    assert_eq!(upserted, 1);
+#[tokio::test]
+async fn postgres_testcontainer_persists_filters_and_deduplicates() {
+    let container = Postgres::default().start().await.expect("start postgres testcontainer");
+    let host_port = container.get_host_port_ipv4(5432).await.expect("port");
+    let database_url = format!("postgres://postgres:postgres@127.0.0.1:{host_port}/postgres");
+    let pool = PgPoolOptions::new().max_connections(5).connect(&database_url).await.expect("connect");
+
+    let job_repo = PgJobRepository::new(pool.clone());
+    job_repo.run_migrations().await.expect("run migrations");
+
+    let now = Utc::now();
+    let offer1 = sample_pg_offer(now);
+    assert_eq!(job_repo.upsert_batch(std::slice::from_ref(&offer1)).await.expect("upsert"), 1);
 
     let filter = JobFilter {
         query: Some("Rust".to_string()),
@@ -86,6 +81,5 @@ async fn postgres_testcontainer_persists_filters_and_deduplicates() {
         finished_at: now,
     };
     run_repo.record_run(&run).await.expect("record run");
-    let recent = run_repo.list_recent(5).await.expect("list recent");
-    assert_eq!(recent.len(), 1);
+    assert_eq!(run_repo.list_recent(5).await.expect("list recent").len(), 1);
 }

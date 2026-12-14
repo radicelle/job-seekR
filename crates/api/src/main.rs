@@ -77,18 +77,23 @@ fn export_openapi(out_path: &str) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn init_repositories() -> Result<RepoTriple, Box<dyn std::error::Error>> {
-    let Ok(database_url) = std::env::var("DATABASE_URL") else {
+    if let Ok(database_url) = std::env::var("DATABASE_URL") {
+        init_postgres_repos(&database_url).await
+    } else {
         warn!("DATABASE_URL not set; running with in-memory repositories");
-        return Ok((
+        Ok((
             Arc::new(InMemoryJobRepository::new()),
             Arc::new(InMemoryScrapeRunRepository::new()),
             Arc::new(InMemoryCredentialsRepository::new()),
-        ));
-    };
+        ))
+    }
+}
+
+async fn init_postgres_repos(database_url: &str) -> Result<RepoTriple, Box<dyn std::error::Error>> {
     let pool = PgPoolOptions::new()
         .max_connections(16)
         .acquire_timeout(Duration::from_secs(5))
-        .connect(&database_url)
+        .connect(database_url)
         .await?;
     let pg_jobs = PgJobRepository::new(pool.clone());
     pg_jobs.run_migrations().await?;

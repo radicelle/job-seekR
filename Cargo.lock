@@ -1736,7 +1736,6 @@ dependencies = [
  "jobseekr-domain",
  "serde",
  "serde-wasm-bindgen",
- "serde_json",
  "wasm-bindgen",
 ]
 

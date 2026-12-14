@@ -47,16 +47,7 @@ fn parse_freework_item(
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| title.clone());
     let (company_name, company_logo) = parse_freework_company(item);
-    let explicit_skills = item
-        .get("skills")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|s| s.get("name").and_then(Value::as_str).map(normalize_ws))
-                .filter(|s| !s.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
+    let explicit_skills = parse_freework_skills(item);
     let url = item
         .get("slug")
         .and_then(Value::as_str)
@@ -88,6 +79,18 @@ fn parse_freework_item(
         published_at,
         scraped_at: now,
     }))
+}
+
+fn parse_freework_skills(item: &Value) -> Vec<String> {
+    item.get("skills")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|s| s.get("name").and_then(Value::as_str).map(normalize_ws))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn parse_freework_company(item: &Value) -> (String, Option<String>) {

@@ -108,22 +108,27 @@ fn extract_employment_raw(obj: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn parse_job_posting_obj(obj: &Value, platform: Platform, base_url: &str) -> Option<JobOffer> {
-    let title = obj.get("title")?.as_str()?.trim().to_string();
-    if title.is_empty() {
-        return None;
-    }
+fn extract_org_info(obj: &Value) -> (String, Option<String>) {
     let org = obj.get("hiringOrganization");
-    let company_name = org
+    let name = org
         .and_then(|o| o.get("name"))
         .and_then(Value::as_str)
         .unwrap_or("Entreprise Confidentielle")
         .trim()
         .to_string();
-    let company_logo = org
+    let logo = org
         .and_then(|o| o.get("logo"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    (name, logo)
+}
+
+fn parse_job_posting_obj(obj: &Value, platform: Platform, base_url: &str) -> Option<JobOffer> {
+    let title = obj.get("title")?.as_str()?.trim().to_string();
+    if title.is_empty() {
+        return None;
+    }
+    let (company_name, company_logo) = extract_org_info(obj);
     let description = obj
         .get("description")
         .and_then(Value::as_str)

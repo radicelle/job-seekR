@@ -15,6 +15,5 @@ workspace = true
 jobseekr-domain = { path = "../domain" }
 wasm-bindgen.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 serde-wasm-bindgen.workspace = true
 chrono.workspace = true

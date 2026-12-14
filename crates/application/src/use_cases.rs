@@ -246,21 +246,20 @@ async fn run_single_platform_scrape(
     let started_at = Utc::now();
     let timer = Instant::now();
 
-    let mut outcome = match tokio::time::timeout(
+    let mut outcome = if let Ok(res) = tokio::time::timeout(
         timeout_dur,
         scraper.scrape(crit.query.as_deref(), crit.location.as_deref()),
     )
     .await
     {
-        Ok(res) => res,
-        Err(_) => {
-            warn!(%platform, "platform scrape timed out");
-            jobseekr_domain::ports::ScraperOutcome {
-                platform,
-                status: ScrapeStatus::Failed,
-                offers: Vec::new(),
-                error_message: Some("scrape timed out".to_string()),
-            }
+        res
+    } else {
+        warn!(%platform, "platform scrape timed out");
+        jobseekr_domain::ports::ScraperOutcome {
+            platform,
+            status: ScrapeStatus::Failed,
+            offers: Vec::new(),
+            error_message: Some("scrape timed out".to_string()),
         }
     };
 

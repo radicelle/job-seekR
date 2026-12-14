@@ -154,82 +154,48 @@ async fn parallel_criteria_scrape_attaches_search_id_and_ttl() {
     assert!(report["expires_at"].as_str().is_some());
 }
 
+async fn send_req(app: &axum::Router, method: &str, uri: &str, json_body: Option<&str>) -> (StatusCode, String) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    let body = if let Some(b) = json_body {
+        builder = builder.header("content-type", "application/json");
+        Body::from(b.to_string())
+    } else {
+        Body::empty()
+    };
+    let resp = app.clone().oneshot(builder.body(body).expect("request")).await.expect("response");
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.expect("body");
+    (status, String::from_utf8_lossy(&bytes).into_owned())
+}
+
 #[tokio::test]
 async fn integrations_endpoints_mask_id_and_never_expose_secret() {
     let app = test_app();
-
-    let connect_resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/v1/integrations")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    r#"{"provider":"france_travail","client_id":"PAR_jobseekr_12345678","client_secret":"top_secret_value_999","skip_verify":true}"#,
-                ))
-                .expect("request"),
-        )
-        .await
-        .expect("response");
-    assert_eq!(connect_resp.status(), StatusCode::OK);
-    let connect_bytes = axum::body::to_bytes(connect_resp.into_body(), usize::MAX)
-        .await
-        .expect("body");
-    let connect_str = String::from_utf8_lossy(&connect_bytes);
+    let (status, connect_str) = send_req(
+        &app,
+        "POST",
+        "/api/v1/integrations",
+        Some(r#"{"provider":"france_travail","client_id":"PAR_jobseekr_12345678","client_secret":"top_secret_value_999","skip_verify":true}"#),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
     assert!(!connect_str.contains("top_secret_value_999"));
     assert!(connect_str.contains("PAR_...5678"));
 
-    let list_resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/api/v1/integrations")
-                .body(Body::empty())
-                .expect("request"),
-        )
-        .await
-        .expect("response");
-    assert_eq!(list_resp.status(), StatusCode::OK);
-    let list_bytes = axum::body::to_bytes(list_resp.into_body(), usize::MAX)
-        .await
-        .expect("body");
-    let list_str = String::from_utf8_lossy(&list_bytes);
+    let (status, list_str) = send_req(&app, "GET", "/api/v1/integrations", None).await;
+    assert_eq!(status, StatusCode::OK);
     assert!(!list_str.contains("top_secret_value_999"));
     assert!(list_str.contains("PAR_...5678"));
 
-    let del_resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("DELETE")
-                .uri("/api/v1/integrations/france_travail")
-                .body(Body::empty())
-                .expect("request"),
-        )
-        .await
-        .expect("response");
-    assert_eq!(del_resp.status(), StatusCode::NO_CONTENT);
+    let (del_status, _) = send_req(&app, "DELETE", "/api/v1/integrations/france_travail", None).await;
+    assert_eq!(del_status, StatusCode::NO_CONTENT);
 
-    let li_resp = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/v1/integrations")
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    r#"{"provider":"linkedin","client_id":"li_client_12345678","client_secret":"li_secret_abc","skip_verify":true}"#,
-                ))
-                .expect("request"),
-        )
-        .await
-        .expect("response");
-    assert_eq!(li_resp.status(), StatusCode::OK);
-    let li_bytes = axum::body::to_bytes(li_resp.into_body(), usize::MAX)
-        .await
-        .expect("body");
-    let li_str = String::from_utf8_lossy(&li_bytes);
+    let (li_status, li_str) = send_req(
+        &app,
+        "POST",
+        "/api/v1/integrations",
+        Some(r#"{"provider":"linkedin","client_id":"li_client_12345678","client_secret":"li_secret_abc","skip_verify":true}"#),
+    ).await;
+    assert_eq!(li_status, StatusCode::OK);
     assert!(!li_str.contains("li_secret_abc"));
     assert!(li_str.contains("li_c...5678"));
 }

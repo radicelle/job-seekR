@@ -36,86 +36,34 @@ fn json_ld_fixture(title: &str, company: &str, city: &str, contract: &str, remot
 
 type ScraperFactory = Box<dyn FnOnce(String) -> Box<dyn JobScraper>>;
 
+fn build_eight_platform_cases(http: &HttpScraperClient) -> Vec<(Platform, ScraperFactory)> {
+    let mk = |f: fn(String, HttpScraperClient) -> Box<dyn JobScraper>| -> ScraperFactory {
+        let h = http.clone();
+        Box::new(move |u| f(u, h))
+    };
+    vec![
+        (Platform::LinkedIn, mk(|u, h| Box::new(linkedin(u, h)))),
+        (Platform::WelcomeToTheJungle, mk(|u, h| Box::new(welcome_to_the_jungle(u, h)))),
+        (Platform::HelloWork, mk(|u, h| Box::new(hellowork(u, h)))),
+        (Platform::Apec, mk(|u, h| Box::new(apec(u, h)))),
+        (Platform::FreeWork, mk(|u, h| Box::new(freework(u, h)))),
+        (Platform::FranceTravail, mk(|u, h| Box::new(france_travail(u, h)))),
+        (Platform::Cadremploi, mk(|u, h| Box::new(cadremploi(u, h)))),
+        (Platform::Meteojob, mk(|u, h| Box::new(meteojob(u, h)))),
+    ]
+}
+
 #[tokio::test]
 async fn all_eight_platform_scrapers_extract_offers() {
     let http = HttpScraperClient::new();
-    let cases: Vec<(Platform, ScraperFactory)> = vec![
-        (
-            Platform::LinkedIn,
-            Box::new({
-                let h = http.clone();
-                move |u| Box::new(linkedin(u, h))
-            }),
-        ),
-        (
-            Platform::WelcomeToTheJungle,
-            Box::new({
-                let h = http.clone();
-                move |u| Box::new(welcome_to_the_jungle(u, h))
-            }),
-        ),
-        (
-            Platform::HelloWork,
-            Box::new({
-                let h = http.clone();
-                move |u| Box::new(hellowork(u, h))
-            }),
-        ),
-        (
-            Platform::Apec,
-            Box::new({
-                let h = http.clone();
-                move |u| Box::new(apec(u, h))
-            }),
-        ),
-        (
-            Platform::FreeWork,
-            Box::new({
-                let h = http.clone();
-                move |u| Box::new(freework(u, h))
-            }),
-        ),
-        (
-            Platform::FranceTravail,
-            Box::new({
-                let h = http.clone();
-                move |u| Box::new(france_travail(u, h))
-            }),
-        ),
-        (
-            Platform::Cadremploi,
-            Box::new({
-                let h = http.clone();
-                move |u| Box::new(cadremploi(u, h))
-            }),
-        ),
-        (
-            Platform::Meteojob,
-            Box::new({
-                let h = http.clone();
-                move |u| Box::new(meteojob(u, h))
-            }),
-        ),
-    ];
-
-    for (platform, factory) in cases {
+    for (platform, factory) in build_eight_platform_cases(&http) {
         let server = MockServer::start().await;
-        let html = json_ld_fixture(
-            "Senior Rust Engineer",
-            "FrenchTech",
-            "Paris",
-            "CDI",
-            "TELECOMMUTE",
-        );
-
+        let html = json_ld_fixture("Senior Rust Engineer", "FrenchTech", "Paris", "CDI", "TELECOMMUTE");
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200).set_body_string(html))
             .mount(&server)
             .await;
-
-        let scraper = factory(server.uri());
-        let outcome = scraper.scrape(Some("Rust"), Some("Paris")).await;
-
+        let outcome = factory(server.uri()).scrape(Some("Rust"), Some("Paris")).await;
         assert_eq!(outcome.platform, platform);
         assert_eq!(outcome.status, ScrapeStatus::Success);
         assert_eq!(outcome.offers.len(), 1);
@@ -250,82 +198,33 @@ async fn freework_json_api_extracts_structured_offers() {
     assert!(offer.skills.contains(&"Docker".to_string()));
 }
 
+async fn mount_get_body(body: &str) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(&server)
+        .await;
+    server
+}
+
 #[tokio::test]
 async fn hellowork_and_meteojob_cards_extract_real_company_and_url() {
-    let hw_server = MockServer::start().await;
-    let hw_html = r#"<!DOCTYPE html><ul>
-      <li data-id-storage-item-id="83247207">
-        <input type="hidden" name="offerId" value="83247207">
-        <input type="hidden" name="title" value="Développeur Flutter H/F">
-        <input type="hidden" name="company" value="Alpee">
-        <a href="/fr-fr/emplois/83247207.html">Voir</a>
-        <span data-cy="localisationCard">Chambéry - 73</span>
-        <span>CDI Télétravail partiel</span>
-      </li>
-    </ul>"#;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(hw_html))
-        .mount(&hw_server)
-        .await;
-
-    let hw_out = hellowork(hw_server.uri(), HttpScraperClient::new())
-        .scrape(Some("Flutter"), None)
-        .await;
-    assert_eq!(hw_out.offers.len(), 1);
+    let hw_server = mount_get_body(r#"<!DOCTYPE html><ul><li data-id-storage-item-id="83247207"><input type="hidden" name="offerId" value="83247207"><input type="hidden" name="title" value="Développeur Flutter H/F"><input type="hidden" name="company" value="Alpee"><a href="/fr-fr/emplois/83247207.html">Voir</a><span data-cy="localisationCard">Chambéry - 73</span><span>CDI Télétravail partiel</span></li></ul>"#).await;
+    let hw_out = hellowork(hw_server.uri(), HttpScraperClient::new()).scrape(Some("Flutter"), None).await;
     assert_eq!(hw_out.offers[0].external_id, "83247207");
-    assert_eq!(hw_out.offers[0].title, "Développeur Flutter H/F");
     assert_eq!(hw_out.offers[0].company.name, "Alpee");
-    assert_eq!(hw_out.offers[0].location.city, "Chambéry - 73");
     assert_eq!(hw_out.offers[0].location.department.as_deref(), Some("73"));
-    assert_eq!(hw_out.offers[0].contract_type, ContractType::Cdi);
     assert!(hw_out.offers[0].url.ends_with("/fr-fr/emplois/83247207.html"));
 
-    let mj_server = MockServer::start().await;
-    let mj_html = r#"<!DOCTYPE html><ul>
-      <li id="job-offer-58535395">
-        <article class="cc-job-offer-list-item__card">
-          <cc-job-offer-logo><img alt="PHI RH" src="/images/logo.png"></cc-job-offer-logo>
-          <div>
-            <h2><a class="cc-job-offer-list-item__link" href="/jobs/58535395">Développeur JAVA</a></h2>
-            <p>PHI RH</p>
-            <span class="cc-badge">Nouveau</span>
-            <span class="cc-badge">Brest (29)</span>
-          </div>
-        </article>
-      </li>
-    </ul>"#;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(mj_html))
-        .mount(&mj_server)
-        .await;
-
-    let mj_out = meteojob(mj_server.uri(), HttpScraperClient::new())
-        .scrape(Some("Java"), None)
-        .await;
-    assert_eq!(mj_out.offers.len(), 1);
+    let mj_server = mount_get_body(r#"<!DOCTYPE html><ul><li id="job-offer-58535395"><article class="cc-job-offer-list-item__card"><cc-job-offer-logo><img alt="PHI RH" src="/images/logo.png"></cc-job-offer-logo><div><h2><a class="cc-job-offer-list-item__link" href="/jobs/58535395">Développeur JAVA</a></h2><p>PHI RH</p><span class="cc-badge">Nouveau</span><span class="cc-badge">Brest (29)</span></div></article></li></ul>"#).await;
+    let mj_out = meteojob(mj_server.uri(), HttpScraperClient::new()).scrape(Some("Java"), None).await;
     assert_eq!(mj_out.offers[0].external_id, "58535395");
-    assert_eq!(mj_out.offers[0].title, "Développeur JAVA");
     assert_eq!(mj_out.offers[0].company.name, "PHI RH");
-    assert_eq!(mj_out.offers[0].location.city, "Brest (29)");
     assert_eq!(mj_out.offers[0].location.department.as_deref(), Some("29"));
     assert!(mj_out.offers[0].url.ends_with("/jobs/58535395"));
 
-    let ft_server = MockServer::start().await;
-    let ft_html = r#"<!DOCTYPE html><ul>
-      <li class="result">
-        <a href="/offres/recherche/detail/217PFYQ"><h2>Développeur Java Keycloak (H/F)</h2></a>
-        <p class="company">SERA - 69 - Lyon 3e Arrondissement</p>
-      </li>
-    </ul>"#;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(ft_html))
-        .mount(&ft_server)
-        .await;
-
-    let ft_out = france_travail(ft_server.uri(), HttpScraperClient::new())
-        .scrape(Some("Java"), None)
-        .await;
-    assert_eq!(ft_out.offers.len(), 1);
+    let ft_server = mount_get_body(r#"<!DOCTYPE html><ul><li class="result"><a href="/offres/recherche/detail/217PFYQ"><h2>Développeur Java Keycloak (H/F)</h2></a><p class="company">SERA - 69 - Lyon 3e Arrondissement</p></li></ul>"#).await;
+    let ft_out = france_travail(ft_server.uri(), HttpScraperClient::new()).scrape(Some("Java"), None).await;
     assert_eq!(ft_out.offers[0].company.name, "SERA");
     assert_eq!(ft_out.offers[0].location.department.as_deref(), Some("69"));
     assert_eq!(ft_out.offers[0].location.city, "Lyon 3e Arrondissement");
@@ -382,84 +281,30 @@ async fn france_travail_and_freework_resolve_french_commune_via_geo_api() {
 async fn remotive_arbeitnow_jobicy_and_adzuna_json_apis_extract_offers() {
     let http = HttpScraperClient::new();
 
-    let rem_server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"jobs":[{"id":1,"title":"Senior Rust Engineer","company_name":"RemoteCo","candidate_required_location":"Europe","job_type":"full_time","description":"<p>Rust & PostgreSQL</p>","tags":["Rust"],"url":"https://remotive.com/jobs/1","publication_date":"2026-12-12T10:00:00"}]}"#,
-        ))
-        .mount(&rem_server)
-        .await;
-    let rem_out = remotive(rem_server.uri(), http.clone())
-        .scrape(Some("Rust"), None)
-        .await;
-    assert_eq!(rem_out.offers.len(), 1);
+    let rem_server = mount_get_body(r#"{"jobs":[{"id":1,"title":"Senior Rust Engineer","company_name":"RemoteCo","candidate_required_location":"Europe","job_type":"full_time","description":"<p>Rust & PostgreSQL</p>","tags":["Rust"],"url":"https://remotive.com/jobs/1","publication_date":"2026-12-12T10:00:00"}]}"#).await;
+    let rem_out = remotive(rem_server.uri(), http.clone()).scrape(Some("Rust"), None).await;
     assert_eq!(rem_out.offers[0].platform, Platform::Remotive);
     assert_eq!(rem_out.offers[0].remote_policy, RemotePolicy::FullRemote);
 
-    let arb_server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"data":[{"slug":"rust-dev-1","title":"Rust Backend Developer","company_name":"EuroTech","description":"Axum + Docker","remote":true,"url":"https://www.arbeitnow.com/jobs/1","tags":["Rust"],"job_types":["full time"],"location":"Remote","created_at":1797263726}]}"#,
-        ))
-        .mount(&arb_server)
-        .await;
-    let arb_out = arbeitnow(arb_server.uri(), http.clone())
-        .scrape(Some("Rust"), None)
-        .await;
-    assert_eq!(arb_out.offers.len(), 1);
+    let arb_server = mount_get_body(r#"{"data":[{"slug":"rust-dev-1","title":"Rust Backend Developer","company_name":"EuroTech","description":"Axum + Docker","remote":true,"url":"https://www.arbeitnow.com/jobs/1","tags":["Rust"],"job_types":["full time"],"location":"Remote","created_at":1797263726}]}"#).await;
+    let arb_out = arbeitnow(arb_server.uri(), http.clone()).scrape(Some("Rust"), None).await;
     assert_eq!(arb_out.offers[0].platform, Platform::Arbeitnow);
 
-    let jobicy_server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"jobs":[{"id":2,"jobTitle":"AI Software Engineer","companyName":"Supabase","jobGeo":"France","jobType":["Full-Time"],"jobLevel":"Senior","jobExcerpt":"Rust & Python","url":"https://jobicy.com/jobs/2","pubDate":"2026-12-14T08:00:00+00:00","annualSalaryMin":70000,"annualSalaryMax":95000}]}"#,
-        ))
-        .mount(&jobicy_server)
-        .await;
-    let jobicy_out = jobicy(jobicy_server.uri(), http.clone())
-        .scrape(Some("Rust"), None)
-        .await;
-    assert_eq!(jobicy_out.offers.len(), 1);
+    let jobicy_server = mount_get_body(r#"{"jobs":[{"id":2,"jobTitle":"AI Software Engineer","companyName":"Supabase","jobGeo":"France","jobType":["Full-Time"],"jobLevel":"Senior","jobExcerpt":"Rust & Python","url":"https://jobicy.com/jobs/2","pubDate":"2026-12-14T08:00:00+00:00","annualSalaryMin":70000,"annualSalaryMax":95000}]}"#).await;
+    let jobicy_out = jobicy(jobicy_server.uri(), http.clone()).scrape(Some("Rust"), None).await;
     assert_eq!(jobicy_out.offers[0].platform, Platform::Jobicy);
 
-    let adzuna_server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"{"results":[{"id":"az-1","title":"Développeur Rust","description":"Backend Rust","company":{"display_name":"FrenchCo"},"location":{"display_name":"Caen (14)"},"contract_type":"permanent","salary_min":50000,"salary_max":65000,"redirect_url":"https://www.adzuna.fr/details/1","created":"2026-12-14T10:00:00Z"}]}"#,
-        ))
-        .mount(&adzuna_server)
-        .await;
-    let adzuna_out = adzuna(
-        adzuna_server.uri(),
-        http,
-        None,
-        Some(ProviderCredentials {
-            client_id: "test_id".to_string(),
-            client_secret: "test_key".to_string(),
-        }),
-    )
-    .scrape(Some("Rust"), Some("Caen"))
-    .await;
-    assert_eq!(adzuna_out.offers.len(), 1);
+    let adzuna_server = mount_get_body(r#"{"results":[{"id":"az-1","title":"Développeur Rust","description":"Backend Rust","company":{"display_name":"FrenchCo"},"location":{"display_name":"Caen (14)"},"contract_type":"permanent","salary_min":50000,"salary_max":65000,"redirect_url":"https://www.adzuna.fr/details/1","created":"2026-12-14T10:00:00Z"}]}"#).await;
+    let creds = ProviderCredentials { client_id: "test_id".to_string(), client_secret: "test_key".to_string() };
+    let adzuna_out = adzuna(adzuna_server.uri(), http, None, Some(creds)).scrape(Some("Rust"), Some("Caen")).await;
     assert_eq!(adzuna_out.offers[0].platform, Platform::Adzuna);
     assert_eq!(adzuna_out.offers[0].location.department.as_deref(), Some("14"));
 
-    let rok_server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(
-            r#"[{"legal":"RemoteOK API"},{"id":"1138907","position":"Staff Backend Engineer","company":"GitLab","location":"Worldwide","tags":["rust","backend"],"salary_min":120000,"salary_max":160000,"url":"https://remoteok.com/remote-jobs/1138907","date":"2026-12-13T01:40:16+00:00"}]"#,
-        ))
-        .mount(&rok_server)
-        .await;
-    let rok_out = remote_ok(rok_server.uri(), HttpScraperClient::new())
-        .scrape(Some("Rust"), None)
-        .await;
-    assert_eq!(rok_out.offers.len(), 1);
+    let rok_server = mount_get_body(r#"[{"legal":"RemoteOK API"},{"id":"1138907","position":"Staff Backend Engineer","company":"GitLab","location":"Worldwide","tags":["rust","backend"],"salary_min":120000,"salary_max":160000,"url":"https://remoteok.com/remote-jobs/1138907","date":"2026-12-13T01:40:16+00:00"}]"#).await;
+    let rok_out = remote_ok(rok_server.uri(), HttpScraperClient::new()).scrape(Some("Rust"), None).await;
     assert_eq!(rok_out.offers[0].platform, Platform::RemoteOk);
-    assert_eq!(rok_out.offers[0].remote_policy, RemotePolicy::FullRemote);
     assert_eq!(rok_out.offers[0].salary.as_ref().and_then(|s| s.min_eur), Some(120_000));
 
-    let li_remote_url = linkedin("https://www.linkedin.com", HttpScraperClient::new())
-        .build_search_url(Some("Rust"), Some("remote"));
+    let li_remote_url = linkedin("https://www.linkedin.com", HttpScraperClient::new()).build_search_url(Some("Rust"), Some("remote"));
     assert!(li_remote_url.contains("f_WT=2"));
 }

@@ -63,23 +63,8 @@ fn parse_linkedin_card(
         .and_then(|a| a.value().attr("href"))
         .unwrap_or(base_url);
     let clean_href = raw_href.split('?').next().unwrap_or(raw_href);
-    let external_id = card
-        .value()
-        .attr("data-entity-urn")
-        .and_then(|urn| urn.strip_prefix("urn:li:jobPosting:"))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| format!("linkedin-card-{idx}"), str::to_string);
-    let logo_url = card
-        .select(&sel.img)
-        .next()
-        .and_then(|img| {
-            img.value()
-                .attr("data-delayed-url")
-                .or_else(|| img.value().attr("src"))
-        })
-        .filter(|u| !u.contains("static.licdn.com"))
-        .map(str::to_string);
+    let external_id = extract_linkedin_external_id(card, idx);
+    let logo_url = extract_linkedin_logo(card, &sel.img);
     let published_at = select_attr(card, &sel.time, "datetime")
         .and_then(|dt| parse_date_loose(&dt))
         .unwrap_or(now);
@@ -107,4 +92,25 @@ fn parse_linkedin_card(
         published_at,
         scraped_at: now,
     }))
+}
+
+fn extract_linkedin_external_id(card: &ElementRef<'_>, idx: usize) -> String {
+    card.value()
+        .attr("data-entity-urn")
+        .and_then(|urn| urn.strip_prefix("urn:li:jobPosting:"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| format!("linkedin-card-{idx}"), str::to_string)
+}
+
+fn extract_linkedin_logo(card: &ElementRef<'_>, img_sel: &Selector) -> Option<String> {
+    card.select(img_sel)
+        .next()
+        .and_then(|img| {
+            img.value()
+                .attr("data-delayed-url")
+                .or_else(|| img.value().attr("src"))
+        })
+        .filter(|u| !u.contains("static.licdn.com"))
+        .map(str::to_string)
 }
