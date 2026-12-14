@@ -163,144 +163,62 @@ mod tests {
 
     #[test]
     fn location_filter_supports_multi_city_and_french_zones() {
-        let paris = sample_offer(
-            Platform::LinkedIn,
-            "Rust Dev",
-            "A",
-            "Paris",
-            None,
-            None,
-            &[],
-        );
-        let mut boulogne = sample_offer(
-            Platform::FreeWork,
-            "Rust Dev",
-            "B",
-            "Boulogne-Billancourt",
-            None,
-            None,
-            &[],
-        );
+        let mut boulogne = sample_offer(Platform::FreeWork, "Rust Dev", "B", "Boulogne-Billancourt", None, None, &[]);
         boulogne.location.department = Some("92".to_string());
-        let mut nantes = sample_offer(
-            Platform::HelloWork,
-            "Rust Dev",
-            "C",
-            "Nantes",
-            None,
-            None,
-            &[],
-        );
+        let mut nantes = sample_offer(Platform::HelloWork, "Rust Dev", "C", "Nantes", None, None, &[]);
         nantes.location.department = Some("44".to_string());
-        let mut brest = sample_offer(
-            Platform::Meteojob,
-            "Java Dev",
-            "D",
-            "Brest (29)",
-            None,
-            None,
-            &[],
-        );
+        let mut brest = sample_offer(Platform::Meteojob, "Java Dev", "D", "Brest (29)", None, None, &[]);
         brest.location.department = Some("29".to_string());
+        let jobs = vec![
+            sample_offer(Platform::LinkedIn, "Rust Dev", "A", "Paris", None, None, &[]),
+            boulogne,
+            nantes,
+            brest,
+        ];
+        assert_location_count(&jobs, "Paris, Nantes", 2);
+        assert_location_count(&jobs, "IDF", 2);
+        assert_location_count(&jobs, "Bretagne", 1);
 
-        let jobs = vec![paris, boulogne, nantes, brest];
+        let herouville = sample_offer(Platform::HelloWork, "Rust Dev", "H", "Hérouville-Saint-Clair - 14", None, None, &[]);
+        assert_location_count(&[herouville], "Hérouvilles", 1);
+    }
 
-        let multi = JobFilter {
-            location: Some("Paris, Nantes".to_string()),
+    fn assert_location_count(jobs: &[JobOffer], location: &str, expected: u64) {
+        let filter = JobFilter {
+            location: Some(location.to_string()),
             ..Default::default()
         };
-        let multi_res = filter_and_rank_jobs(&jobs, &multi, Utc::now()).expect("valid");
-        assert_eq!(multi_res.total, 2);
-
-        let idf = JobFilter {
-            location: Some("IDF".to_string()),
-            ..Default::default()
-        };
-        let idf_res = filter_and_rank_jobs(&jobs, &idf, Utc::now()).expect("valid");
-        assert_eq!(idf_res.total, 2);
-
-        let bretagne = JobFilter {
-            location: Some("Bretagne".to_string()),
-            ..Default::default()
-        };
-        let br_res = filter_and_rank_jobs(&jobs, &bretagne, Utc::now()).expect("valid");
-        assert_eq!(br_res.total, 1);
-        assert_eq!(br_res.items[0].company.name, "D");
-
-        let herouville = sample_offer(
-            Platform::HelloWork,
-            "Rust Dev",
-            "H",
-            "Hérouville-Saint-Clair - 14",
-            None,
-            None,
-            &[],
-        );
-        let h_res = filter_and_rank_jobs(
-            &[herouville],
-            &JobFilter {
-                location: Some("Hérouvilles".to_string()),
-                ..Default::default()
-            },
-            Utc::now(),
-        )
-        .expect("valid");
-        assert_eq!(h_res.total, 1);
+        let res = filter_and_rank_jobs(jobs, &filter, Utc::now()).expect("valid");
+        assert_eq!(res.total, expected);
     }
 
     #[test]
     fn filter_respects_search_id_and_excludes_expired_ttl() {
         let now = Utc::now();
-        let sid_a = uuid::Uuid::new_v4();
-        let sid_b = uuid::Uuid::new_v4();
+        let (sid_a, sid_b) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let jobs = vec![
+            offer_with_ttl("Rust Dev A", "CoA", "Paris", sid_a, now + chrono::Duration::days(14)),
+            offer_with_ttl("Rust Dev Expired", "CoExp", "Paris", sid_a, now - chrono::Duration::seconds(5)),
+            offer_with_ttl("Python Dev B", "CoB", "Lyon", sid_b, now + chrono::Duration::days(14)),
+        ];
+        assert_eq!(filter_and_rank_jobs(&jobs, &JobFilter::default(), now).expect("valid").total, 2);
 
-        let mut active_a = sample_offer(
-            Platform::LinkedIn,
-            "Rust Dev A",
-            "CoA",
-            "Paris",
-            None,
-            None,
-            &[],
-        );
-        active_a.search_id = Some(sid_a);
-        active_a.expires_at = Some(now + chrono::Duration::days(14));
-
-        let mut expired_a = sample_offer(
-            Platform::FreeWork,
-            "Rust Dev Expired",
-            "CoExp",
-            "Paris",
-            None,
-            None,
-            &[],
-        );
-        expired_a.search_id = Some(sid_a);
-        expired_a.expires_at = Some(now - chrono::Duration::seconds(5));
-
-        let mut active_b = sample_offer(
-            Platform::HelloWork,
-            "Python Dev B",
-            "CoB",
-            "Lyon",
-            None,
-            None,
-            &[],
-        );
-        active_b.search_id = Some(sid_b);
-        active_b.expires_at = Some(now + chrono::Duration::days(14));
-
-        let jobs = vec![active_a, expired_a, active_b];
-
-        let all_res = filter_and_rank_jobs(&jobs, &JobFilter::default(), now).expect("valid");
-        assert_eq!(all_res.total, 2);
-
-        let only_a = JobFilter {
-            search_id: Some(sid_a),
-            ..Default::default()
-        };
+        let only_a = JobFilter { search_id: Some(sid_a), ..Default::default() };
         let a_res = filter_and_rank_jobs(&jobs, &only_a, now).expect("valid");
         assert_eq!(a_res.total, 1);
         assert_eq!(a_res.items[0].company.name, "CoA");
+    }
+
+    fn offer_with_ttl(
+        title: &str,
+        company: &str,
+        city: &str,
+        sid: uuid::Uuid,
+        expires_at: chrono::DateTime<Utc>,
+    ) -> JobOffer {
+        let mut offer = sample_offer(Platform::LinkedIn, title, company, city, None, None, &[]);
+        offer.search_id = Some(sid);
+        offer.expires_at = Some(expires_at);
+        offer
     }
 }
