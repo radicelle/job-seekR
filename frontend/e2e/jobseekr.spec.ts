@@ -455,3 +455,123 @@ test("responsive mobile layout has collapsible filter drawer and no horizontal o
   await expect(page.getByTestId("platform-filters").last()).toBeVisible();
 });
 });
+
+test.describe("TanStack Router & History State Preservation", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      window.localStorage.setItem(
+        "jobseekr_domain_focus",
+        JSON.stringify({
+          domainId: "dev",
+          label: "Développement & Software",
+          query: "développeur",
+          location: "France",
+          platforms: ["linkedin", "free_work", "hello_work", "meteojob"],
+        })
+      );
+    });
+    await mockApiRoutes(page);
+  });
+
+  test("preserves and restores filter states across browser Back and Forward", async ({
+    page,
+  }) => {
+    await page.goto("/jobs");
+    await expect(page.getByTestId("job-card")).toHaveCount(3);
+
+    // Step 1: select Freelance -> pushes history entry
+    await page.getByLabel("Freelance").check();
+    await expect(page.getByTestId("job-card")).toHaveCount(1);
+    await expect(page).toHaveURL(/contracts=.*freelance/);
+
+    // Step 2: add CDI -> pushes history entry
+    await page.getByLabel("CDI").check();
+    await expect(page.getByTestId("job-card")).toHaveCount(3);
+
+    // Back -> returns to Freelance only (1 card)
+    await page.goBack();
+    await expect(page.getByTestId("job-card")).toHaveCount(1);
+    await expect(page.getByText("Ledger")).toBeVisible();
+
+    // Back -> returns to unfiltered /jobs (3 cards)
+    await page.goBack();
+    await expect(page.getByTestId("job-card")).toHaveCount(3);
+
+    // Forward -> re-applies Freelance (1 card)
+    await page.goForward();
+    await expect(page.getByTestId("job-card")).toHaveCount(1);
+    await expect(page.getByText("Ledger")).toBeVisible();
+  });
+
+  test("deep-links job detail drawer with active filters across reload, Back, and Forward", async ({
+    page,
+  }) => {
+    await page.goto("/jobs");
+    await page.getByPlaceholder(/villes ou zones/i).fill("IDF");
+    await page.getByLabel("CDI").check();
+    await expect(page.getByTestId("job-card")).toHaveCount(1);
+
+    // Open job detail -> URL becomes /jobs/<id>?...
+    await page.getByText("Staff Rust Backend Engineer").click();
+    await expect(page).toHaveURL(/\/jobs\/11111111-1111-5111-8111-111111111111/);
+    await expect(page.getByRole("dialog")).toBeVisible();
+
+    // Reload preserves drawer AND filters!
+    await page.reload();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("dialog")).toContainText("Qonto");
+    await expect(page.getByTestId("job-card")).toHaveCount(1);
+
+    // Browser Back closes drawer while keeping IDF + CDI filters intact
+    await page.goBack();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByTestId("job-card")).toHaveCount(1);
+    await expect(page.getByText("Staff Rust Backend Engineer")).toBeVisible();
+
+    // Browser Forward re-opens drawer
+    await page.goForward();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
+  test("paginates Prev/Next and preserves page + filters across Back and Forward", async ({
+    page,
+  }) => {
+    await page.goto("/jobs?pageSize=2");
+    await expect(page.getByTestId("pagination-bar")).toBeVisible();
+    await expect(page.getByTestId("pagination-info")).toHaveText("Page 1 / 2");
+    await expect(page.getByTestId("job-card")).toHaveCount(2);
+
+    // Next page -> URL has page=2 and 1 remaining job
+    await page.getByTestId("pagination-next").click();
+    await expect(page).toHaveURL(/page=2/);
+    await expect(page.getByTestId("pagination-info")).toHaveText("Page 2 / 2");
+    await expect(page.getByTestId("job-card")).toHaveCount(1);
+
+    // Browser Back -> returns to page 1 (2 cards)
+    await page.goBack();
+    await expect(page.getByTestId("pagination-info")).toHaveText("Page 1 / 2");
+    await expect(page.getByTestId("job-card")).toHaveCount(2);
+
+    // Browser Forward -> returns to page 2 (1 card)
+    await page.goForward();
+    await expect(page.getByTestId("pagination-info")).toHaveText("Page 2 / 2");
+    await expect(page.getByTestId("job-card")).toHaveCount(1);
+
+    // Previous button -> returns to page 1
+    await page.getByTestId("pagination-prev").click();
+    await expect(page.getByTestId("pagination-info")).toHaveText("Page 1 / 2");
+    await expect(page.getByTestId("job-card")).toHaveCount(2);
+  });
+
+  test("navigates to /welcome via Changer button and supports Back", async ({
+    page,
+  }) => {
+    await page.goto("/jobs");
+    await page.getByTestId("change-domain-btn").click();
+    await expect(page).toHaveURL(/\/welcome/);
+    await expect(page.getByTestId("welcome-onboarding")).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/jobs/);
+  });
+});

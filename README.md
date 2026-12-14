@@ -31,6 +31,7 @@ High-performance, modern French pure-player job aggregator built with **Rust (Ed
 - **Parallel Multi-Criteria Scraping & Search Sessions (14-Day TTL)**: `POST /api/v1/scrapes` accepts a `criteria` list (`[{ query, location, platforms }, ...]`) executed concurrently across platforms under a single `search_id` (`search_sessions`). Every stored offer in `job_offers` is tagged with `search_id`, `search_criteria` (`JSONB`), and `expires_at` (14-day default TTL). Expired rows are automatically purged on each scrape and excluded from search results, and `POST /api/v1/jobs/search` / `GET /api/v1/jobs` support filtering by `search_id`.
 - **Multi-City & French Zone Location Filtering**: Supports comma/semicolon-separated cities (`Paris, Lyon`) and French regions/zones (`IDF`, `Île-de-France`, `Bretagne`, `PACA`, `Auvergne-Rhône-Alpes`, `Occitanie`, `Nouvelle-Aquitaine`, `Pays de la Loire`, `Hauts-de-France`, `Grand Est`, `Normandie`, `Remote`) consistently across PostgreSQL and the shared Rust WASM engine.
 - **One-Time Domain Onboarding**: Focuses the initial search on a chosen domain, location, and target platforms before triggering live requests to avoid rate limiting.
+- **Type-Safe URL Routing & History Preservation (`@tanstack/react-router`)**: Routes (`/welcome`, `/jobs`, `/jobs/$jobId`) keep all filter facets, sort order, and pagination (`Précédent` / `Suivant`) synchronized with URL search params while preserving loaded state in `JobsStoreContext` across browser Back/Forward and reloads.
 
 ## Architecture
 
