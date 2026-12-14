@@ -6,7 +6,9 @@ use crate::model::facets::JobSearchResponse;
 use crate::model::filter::JobFilter;
 use crate::model::job::{JobId, JobOffer};
 use crate::model::platform::Platform;
-use crate::model::scrape::{PlatformStatus, ScrapeRun, ScrapeStatus, SearchSession};
+use crate::model::scrape::{
+    IntegrationStatus, PlatformStatus, ProviderCredentials, ScrapeRun, ScrapeStatus, SearchSession,
+};
 
 /// Output returned by a single platform scraper execution.
 #[derive(Debug, Clone)]
@@ -41,4 +43,17 @@ pub trait ScrapeRunRepository: Send + Sync {
 pub trait JobScraper: Send + Sync {
     fn platform(&self) -> Platform;
     async fn scrape(&self, query: Option<&str>, location: Option<&str>) -> ScraperOutcome;
+}
+
+/// Port for encrypted write-only storage of external `OAuth2` / API provider credentials.
+#[async_trait]
+pub trait CredentialsRepository: Send + Sync {
+    async fn upsert(
+        &self,
+        provider: &str,
+        creds: &ProviderCredentials,
+    ) -> Result<IntegrationStatus, DomainError>;
+    async fn get_decrypted(&self, provider: &str) -> Result<Option<ProviderCredentials>, DomainError>;
+    async fn list_statuses(&self) -> Result<Vec<IntegrationStatus>, DomainError>;
+    async fn delete(&self, provider: &str) -> Result<(), DomainError>;
 }

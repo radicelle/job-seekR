@@ -7,12 +7,16 @@ use jobseekr_application::{
     GetJobUseCase, GetScrapeHistoryUseCase, ListPlatformsUseCase, ScrapePlatformsUseCase,
     SearchJobsUseCase, SeedDemoJobsUseCase,
 };
-use jobseekr_domain::ports::{JobRepository, ScrapeRunRepository};
+use jobseekr_domain::ports::{CredentialsRepository, JobRepository, ScrapeRunRepository};
 use jobseekr_infrastructure::persistence::in_memory::{
-    InMemoryJobRepository, InMemoryScrapeRunRepository,
+    InMemoryCredentialsRepository, InMemoryJobRepository, InMemoryScrapeRunRepository,
 };
-use jobseekr_infrastructure::persistence::postgres::{PgJobRepository, PgScrapeRunRepository};
-use jobseekr_infrastructure::scrapers::registry::default_scrapers;
+use jobseekr_infrastructure::persistence::postgres::{
+    PgCredentialsRepository, PgJobRepository, PgScrapeRunRepository,
+};
+use jobseekr_infrastructure::scrapers::http_client::HttpScraperClient;
+use jobseekr_infrastructure::scrapers::registry::default_scrapers_with_creds;
+use jobseekr_infrastructure::security::vault::CredentialVault;
 use sqlx::postgres::PgPoolOptions;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -30,7 +34,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let out_path = &args[2];
         let mem_jobs = Arc::new(InMemoryJobRepository::new());
         let mem_runs = Arc::new(InMemoryScrapeRunRepository::new());
-        let state = build_app_state(mem_jobs, mem_runs);
+        let mem_creds = Arc::new(InMemoryCredentialsRepository::new());
+        let state = build_app_state(mem_jobs, mem_runs, mem_creds);
         let (_, api) = build_router(state);
         let json = serde_json::to_string_pretty(&api)?;
         std::fs::write(out_path, json)?;
@@ -38,26 +43,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    let (job_repo, run_repo): (Arc<dyn JobRepository>, Arc<dyn ScrapeRunRepository>) =
-        if let Ok(database_url) = std::env::var("DATABASE_URL") {
-            let pool = PgPoolOptions::new()
-                .max_connections(16)
-                .acquire_timeout(Duration::from_secs(5))
-                .connect(&database_url)
-                .await?;
-            let pg_jobs = PgJobRepository::new(pool.clone());
-            pg_jobs.run_migrations().await?;
-            info!("Connected to PostgreSQL and applied migrations");
-            (Arc::new(pg_jobs), Arc::new(PgScrapeRunRepository::new(pool)))
-        } else {
-            warn!("DATABASE_URL not set; running with in-memory repositories");
-            (
-                Arc::new(InMemoryJobRepository::new()),
-                Arc::new(InMemoryScrapeRunRepository::new()),
-            )
-        };
+    let (job_repo, run_repo, creds_repo): (
+        Arc<dyn JobRepository>,
+        Arc<dyn ScrapeRunRepository>,
+        Arc<dyn CredentialsRepository>,
+    ) = if let Ok(database_url) = std::env::var("DATABASE_URL") {
+        let pool = PgPoolOptions::new()
+            .max_connections(16)
+            .acquire_timeout(Duration::from_secs(5))
+            .connect(&database_url)
+            .await?;
+        let pg_jobs = PgJobRepository::new(pool.clone());
+        pg_jobs.run_migrations().await?;
+        info!("Connected to PostgreSQL and applied migrations");
+        let vault = CredentialVault::from_env();
+        (
+            Arc::new(pg_jobs),
+            Arc::new(PgScrapeRunRepository::new(pool.clone())),
+            Arc::new(PgCredentialsRepository::new(pool, vault)),
+        )
+    } else {
+        warn!("DATABASE_URL not set; running with in-memory repositories");
+        (
+            Arc::new(InMemoryJobRepository::new()),
+            Arc::new(InMemoryScrapeRunRepository::new()),
+            Arc::new(InMemoryCredentialsRepository::new()),
+        )
+    };
 
-    let state = build_app_state(job_repo, run_repo);
+    let state = build_app_state(job_repo, run_repo, creds_repo);
 
     if std::env::var("SEED_DEMO_ON_START").as_deref() == Ok("1") {
         let count = state.seed_demo.execute().await?;
@@ -99,8 +113,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn build_app_state(
     job_repo: Arc<dyn JobRepository>,
     run_repo: Arc<dyn ScrapeRunRepository>,
+    creds_repo: Arc<dyn CredentialsRepository>,
 ) -> AppState {
-    let scrapers = default_scrapers();
+    let scrapers = default_scrapers_with_creds(Some(Arc::clone(&creds_repo)));
     AppState {
         search_jobs: SearchJobsUseCase::new(Arc::clone(&job_repo)),
         get_job: GetJobUseCase::new(Arc::clone(&job_repo)),
@@ -112,6 +127,8 @@ fn build_app_state(
         list_platforms: ListPlatformsUseCase::new(Arc::clone(&job_repo), Arc::clone(&run_repo)),
         scrape_history: GetScrapeHistoryUseCase::new(run_repo),
         seed_demo: SeedDemoJobsUseCase::new(job_repo),
+        creds_repo,
+        http_client: HttpScraperClient::new(),
     }
 }
 

@@ -16,7 +16,13 @@ use jobseekr_domain::model::filter::{JobFilter, SortBy};
 use jobseekr_domain::model::job::{ContractType, ExperienceLevel, JobId, JobOffer, RemotePolicy};
 use jobseekr_domain::model::platform::Platform;
 use jobseekr_domain::model::scrape::{
-    PlatformStatus, ScrapeRun, ScrapeTriggerReport, SearchCriterion,
+    IntegrationStatus, PlatformStatus, ProviderCredentials, ScrapeRun, ScrapeTriggerReport,
+    SearchCriterion,
+};
+use jobseekr_domain::ports::CredentialsRepository;
+use jobseekr_infrastructure::scrapers::http_client::HttpScraperClient;
+use jobseekr_infrastructure::scrapers::platforms::{
+    verify_adzuna_credentials, verify_france_travail_oauth,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::compression::CompressionLayer;
@@ -39,6 +45,8 @@ pub struct AppState {
     pub list_platforms: ListPlatformsUseCase,
     pub scrape_history: GetScrapeHistoryUseCase,
     pub seed_demo: SeedDemoJobsUseCase,
+    pub creds_repo: Arc<dyn CredentialsRepository>,
+    pub http_client: HttpScraperClient,
 }
 
 /// Code-first `OpenAPI` 3.1 specification derived directly from Rust handlers & DDD types.
@@ -112,6 +120,15 @@ pub struct HistoryParams {
 #[derive(Debug, Serialize, ToSchema)]
 pub struct SeedResponse {
     pub upserted: u32,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ConnectIntegrationRequest {
+    pub provider: String,
+    pub client_id: String,
+    pub client_secret: String,
+    #[serde(default)]
+    pub skip_verify: bool,
 }
 
 struct AppError(DomainError);
@@ -360,6 +377,92 @@ async fn seed_demo(State(state): State<AppState>) -> Result<Json<SeedResponse>, 
     Ok(Json(SeedResponse { upserted }))
 }
 
+/// List supported `OAuth2` / API integrations with masked status (never exposes secrets)
+#[utoipa::path(
+    get,
+    path = "/api/v1/integrations",
+    tag = "Platforms",
+    responses((status = 200, description = "Integration statuses", body = Vec<IntegrationStatus>))
+)]
+async fn list_integrations(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<IntegrationStatus>>, AppError> {
+    let items = state.creds_repo.list_statuses().await?;
+    Ok(Json(items))
+}
+
+/// Verify and store encrypted `OAuth2` / API credentials (write-only)
+#[utoipa::path(
+    post,
+    path = "/api/v1/integrations",
+    tag = "Platforms",
+    request_body = ConnectIntegrationRequest,
+    responses(
+        (status = 200, description = "Integration connected", body = IntegrationStatus),
+        (status = 400, description = "Invalid credentials", body = ApiErrorResponse)
+    )
+)]
+async fn connect_integration(
+    State(state): State<AppState>,
+    Json(req): Json<ConnectIntegrationRequest>,
+) -> Result<Json<IntegrationStatus>, AppError> {
+    let provider = req.provider.trim().to_ascii_lowercase();
+    let client_id = req.client_id.trim().to_string();
+    let client_secret = req.client_secret.trim().to_string();
+    if client_id.is_empty() || client_secret.is_empty() {
+        return Err(AppError(DomainError::EmptyField {
+            field: "client_id / client_secret",
+        }));
+    }
+
+    if !req.skip_verify {
+        match provider.as_str() {
+            "france_travail" => {
+                verify_france_travail_oauth(&state.http_client, &client_id, &client_secret).await?;
+            }
+            "adzuna" => {
+                verify_adzuna_credentials(&state.http_client, &client_id, &client_secret).await?;
+            }
+            other => {
+                return Err(AppError(DomainError::UnknownPlatform {
+                    slug: other.to_string(),
+                }));
+            }
+        }
+    }
+
+    let status = state
+        .creds_repo
+        .upsert(
+            &provider,
+            &ProviderCredentials {
+                client_id,
+                client_secret,
+            },
+        )
+        .await?;
+    Ok(Json(status))
+}
+
+/// Disconnect and delete stored credentials for a provider
+#[utoipa::path(
+    delete,
+    path = "/api/v1/integrations/{provider}",
+    tag = "Platforms",
+    params(("provider" = String, Path, description = "Provider slug (`france_travail` or `adzuna`)")),
+    responses((status = 204, description = "Integration disconnected"))
+)]
+async fn disconnect_integration(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+) -> Result<StatusCode, AppError> {
+    state
+        .creds_repo
+        .delete(&provider.trim().to_ascii_lowercase())
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Builds the Axum router and the synchronized code-first `OpenAPI` 3.1 specification.
 pub fn build_router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
@@ -370,6 +473,8 @@ pub fn build_router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
         .routes(routes!(get_job))
         .routes(routes!(list_platforms))
         .routes(routes!(trigger_scrape, list_scrapes))
+        .routes(routes!(list_integrations, connect_integration))
+        .routes(routes!(disconnect_integration))
         .routes(routes!(seed_demo))
         .with_state(state)
         .split_for_parts();

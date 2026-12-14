@@ -31,20 +31,29 @@ impl HttpScraperClient {
     }
 
     pub async fn fetch_html(&self, url: &str) -> FetchResult {
-        self.fetch_with_accept(url, "text/html,application/xhtml+xml,application/json;q=0.9")
-            .await
+        self.fetch_with_accept(
+            url,
+            "text/html,application/xhtml+xml,application/json;q=0.9",
+            None,
+        )
+        .await
     }
 
     pub async fn fetch_json(&self, url: &str) -> FetchResult {
-        self.fetch_with_accept(url, "application/json").await
+        self.fetch_with_accept(url, "application/json", None).await
     }
 
-    async fn fetch_with_accept(&self, url: &str, accept: &str) -> FetchResult {
+    pub async fn fetch_json_with_bearer(&self, url: &str, token: &str) -> FetchResult {
+        self.fetch_with_accept(url, "application/json", Some(token))
+            .await
+    }
+
+    pub async fn post_form_json(&self, url: &str, form: &[(&str, &str)]) -> FetchResult {
         let resp = match self
             .client
-            .get(url)
-            .header("Accept", accept)
-            .header("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.7")
+            .post(url)
+            .header("Accept", "application/json")
+            .form(form)
             .send()
             .await
         {
@@ -56,6 +65,36 @@ impl HttpScraperClient {
                 };
             }
         };
+        Self::read_response(resp).await
+    }
+
+    async fn fetch_with_accept(
+        &self,
+        url: &str,
+        accept: &str,
+        bearer: Option<&str>,
+    ) -> FetchResult {
+        let mut req = self
+            .client
+            .get(url)
+            .header("Accept", accept)
+            .header("Accept-Language", "fr-FR,fr;q=0.9,en;q=0.7");
+        if let Some(token) = bearer {
+            req = req.bearer_auth(token);
+        }
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                return FetchResult::Blocked {
+                    status: ScrapeStatus::Failed,
+                    reason: format!("request error: {e}"),
+                };
+            }
+        };
+        Self::read_response(resp).await
+    }
+
+    async fn read_response(resp: reqwest::Response) -> FetchResult {
 
         let status = resp.status();
         if status == StatusCode::TOO_MANY_REQUESTS {

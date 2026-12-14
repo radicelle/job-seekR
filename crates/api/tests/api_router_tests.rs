@@ -11,14 +11,16 @@ use jobseekr_domain::model::facets::JobSearchResponse;
 use jobseekr_domain::model::filter::JobFilter;
 use jobseekr_domain::model::platform::Platform;
 use jobseekr_infrastructure::persistence::in_memory::{
-    InMemoryJobRepository, InMemoryScrapeRunRepository,
+    InMemoryCredentialsRepository, InMemoryJobRepository, InMemoryScrapeRunRepository,
 };
+use jobseekr_infrastructure::scrapers::http_client::HttpScraperClient;
 use serde_json::Value;
 use tower::ServiceExt;
 
 fn test_app() -> axum::Router {
     let job_repo = Arc::new(InMemoryJobRepository::new());
     let run_repo = Arc::new(InMemoryScrapeRunRepository::new());
+    let creds_repo = Arc::new(InMemoryCredentialsRepository::new());
     let state = AppState {
         search_jobs: SearchJobsUseCase::new(Arc::clone(&job_repo) as _),
         get_job: GetJobUseCase::new(Arc::clone(&job_repo) as _),
@@ -30,6 +32,8 @@ fn test_app() -> axum::Router {
         list_platforms: ListPlatformsUseCase::new(Arc::clone(&job_repo) as _, Arc::clone(&run_repo) as _),
         scrape_history: GetScrapeHistoryUseCase::new(run_repo),
         seed_demo: SeedDemoJobsUseCase::new(job_repo),
+        creds_repo,
+        http_client: HttpScraperClient::new(),
     };
     let (router, _) = build_router(state);
     router
@@ -148,4 +152,61 @@ async fn parallel_criteria_scrape_attaches_search_id_and_ttl() {
     let report: Value = serde_json::from_slice(&body).expect("json");
     assert!(report["search_id"].as_str().is_some());
     assert!(report["expires_at"].as_str().is_some());
+}
+
+#[tokio::test]
+async fn integrations_endpoints_mask_id_and_never_expose_secret() {
+    let app = test_app();
+
+    let connect_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/integrations")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"provider":"france_travail","client_id":"PAR_jobseekr_12345678","client_secret":"top_secret_value_999","skip_verify":true}"#,
+                ))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(connect_resp.status(), StatusCode::OK);
+    let connect_bytes = axum::body::to_bytes(connect_resp.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let connect_str = String::from_utf8_lossy(&connect_bytes);
+    assert!(!connect_str.contains("top_secret_value_999"));
+    assert!(connect_str.contains("PAR_...5678"));
+
+    let list_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/integrations")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(list_resp.status(), StatusCode::OK);
+    let list_bytes = axum::body::to_bytes(list_resp.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let list_str = String::from_utf8_lossy(&list_bytes);
+    assert!(!list_str.contains("top_secret_value_999"));
+    assert!(list_str.contains("PAR_...5678"));
+
+    let del_resp = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/v1/integrations/france_travail")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(del_resp.status(), StatusCode::NO_CONTENT);
 }

@@ -18,6 +18,10 @@ pub enum Platform {
     FranceTravail,
     Cadremploi,
     Meteojob,
+    Remotive,
+    Arbeitnow,
+    Jobicy,
+    Adzuna,
 }
 
 /// Rich metadata for a French pure-player job platform.
@@ -43,6 +47,10 @@ impl Platform {
             Self::FranceTravail,
             Self::Cadremploi,
             Self::Meteojob,
+            Self::Remotive,
+            Self::Arbeitnow,
+            Self::Jobicy,
+            Self::Adzuna,
         ]
     }
 
@@ -56,6 +64,10 @@ impl Platform {
             Self::FranceTravail => "france_travail",
             Self::Cadremploi => "cadremploi",
             Self::Meteojob => "meteojob",
+            Self::Remotive => "remotive",
+            Self::Arbeitnow => "arbeitnow",
+            Self::Jobicy => "jobicy",
+            Self::Adzuna => "adzuna",
         }
     }
 
@@ -69,6 +81,10 @@ impl Platform {
             Self::FranceTravail => "France Travail",
             Self::Cadremploi => "Cadremploi",
             Self::Meteojob => "Meteojob",
+            Self::Remotive => "Remotive",
+            Self::Arbeitnow => "Arbeitnow",
+            Self::Jobicy => "Jobicy",
+            Self::Adzuna => "Adzuna",
         }
     }
 
@@ -82,6 +98,10 @@ impl Platform {
             Self::FranceTravail => "https://candidat.francetravail.fr",
             Self::Cadremploi => "https://www.cadremploi.fr",
             Self::Meteojob => "https://www.meteojob.com",
+            Self::Remotive => "https://remotive.com",
+            Self::Arbeitnow => "https://www.arbeitnow.com",
+            Self::Jobicy => "https://jobicy.com",
+            Self::Adzuna => "https://www.adzuna.fr",
         }
     }
 
@@ -95,6 +115,10 @@ impl Platform {
             Self::FranceTravail => "National public employment aggregator",
             Self::Cadremploi => "Senior management & specialized cadres",
             Self::Meteojob => "AI-matched French cross-sector roles",
+            Self::Remotive => "Remote tech & software jobs worldwide",
+            Self::Arbeitnow => "European & remote tech job board",
+            Self::Jobicy => "Remote-first jobs open to France & Europe",
+            Self::Adzuna => "French job aggregator (official API)",
         }
     }
 
@@ -128,6 +152,10 @@ impl FromStr for Platform {
             "france_travail" | "francetravail" | "pole_emploi" => Ok(Self::FranceTravail),
             "cadremploi" => Ok(Self::Cadremploi),
             "meteojob" => Ok(Self::Meteojob),
+            "remotive" => Ok(Self::Remotive),
+            "arbeitnow" => Ok(Self::Arbeitnow),
+            "jobicy" => Ok(Self::Jobicy),
+            "adzuna" => Ok(Self::Adzuna),
             other => Err(DomainError::UnknownPlatform {
                 slug: other.to_string(),
             }),

@@ -1,10 +1,11 @@
-import { RefreshCw, Sparkles } from "lucide-react";
+import { KeyRound, RefreshCw, Sparkles } from "lucide-react";
 
 interface HeaderProps {
   scraping: boolean;
   onTriggerScrape: () => void;
   activeDomainLabel?: string | null;
   onChangeDomain?: () => void;
+  onOpenIntegrations?: () => void;
 }
 
 export function Header({
@@ -12,6 +13,7 @@ export function Header({
   onTriggerScrape,
   activeDomainLabel,
   onChangeDomain,
+  onOpenIntegrations,
 }: HeaderProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
@@ -48,6 +50,18 @@ export function Header({
                 </button>
               )}
             </div>
+          )}
+
+          {onOpenIntegrations && (
+            <button
+              type="button"
+              data-testid="integrations-nav-btn"
+              onClick={onOpenIntegrations}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-indigo-600" />
+              Connexions
+            </button>
           )}
 
           <button

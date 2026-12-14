@@ -8,8 +8,11 @@ use jobseekr_domain::model::facets::JobSearchResponse;
 use jobseekr_domain::model::filter::JobFilter;
 use jobseekr_domain::model::job::{JobId, JobOffer};
 use jobseekr_domain::model::platform::Platform;
-use jobseekr_domain::model::scrape::{PlatformStatus, ScrapeRun, SearchSession};
-use jobseekr_domain::ports::{JobRepository, ScrapeRunRepository};
+use jobseekr_domain::model::scrape::{
+    IntegrationStatus, PlatformStatus, ProviderCredentials, ScrapeRun, SearchSession,
+};
+use jobseekr_domain::ports::{CredentialsRepository, JobRepository, ScrapeRunRepository};
+use crate::security::vault::{default_integration_catalog, mask_client_id};
 use jobseekr_domain::services::filtering::filter_and_rank_jobs;
 use tokio::sync::RwLock;
 
@@ -133,5 +136,66 @@ impl ScrapeRunRepository for InMemoryScrapeRunRepository {
                 }
             })
             .collect())
+    }
+}
+
+/// In-memory `CredentialsRepository` for fast tests.
+#[derive(Debug, Default, Clone)]
+pub struct InMemoryCredentialsRepository {
+    creds: Arc<RwLock<HashMap<String, ProviderCredentials>>>,
+}
+
+impl InMemoryCredentialsRepository {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[async_trait]
+impl CredentialsRepository for InMemoryCredentialsRepository {
+    async fn upsert(
+        &self,
+        provider: &str,
+        creds: &ProviderCredentials,
+    ) -> Result<IntegrationStatus, DomainError> {
+        let masked = mask_client_id(&creds.client_id);
+        self.creds
+            .write()
+            .await
+            .insert(provider.to_string(), creds.clone());
+
+        let mut catalog = default_integration_catalog();
+        if let Some(entry) = catalog.iter_mut().find(|i| i.provider == provider) {
+            entry.connected = true;
+            entry.client_id_masked = Some(masked);
+            return Ok(entry.clone());
+        }
+        Err(DomainError::UnknownPlatform {
+            slug: provider.to_string(),
+        })
+    }
+
+    async fn get_decrypted(
+        &self,
+        provider: &str,
+    ) -> Result<Option<ProviderCredentials>, DomainError> {
+        Ok(self.creds.read().await.get(provider).cloned())
+    }
+
+    async fn list_statuses(&self) -> Result<Vec<IntegrationStatus>, DomainError> {
+        let guard = self.creds.read().await;
+        let mut catalog = default_integration_catalog();
+        for item in &mut catalog {
+            if let Some(c) = guard.get(&item.provider) {
+                item.connected = true;
+                item.client_id_masked = Some(mask_client_id(&c.client_id));
+            }
+        }
+        Ok(catalog)
+    }
+
+    async fn delete(&self, provider: &str) -> Result<(), DomainError> {
+        self.creds.write().await.remove(provider);
+        Ok(())
     }
 }

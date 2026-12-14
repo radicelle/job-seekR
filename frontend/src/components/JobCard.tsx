@@ -16,6 +16,10 @@ const PLATFORM_NAMES: Record<PlatformSlug, string> = {
   france_travail: "France Travail",
   cadremploi: "Cadremploi",
   meteojob: "Meteojob",
+  remotive: "Remotive",
+  arbeitnow: "Arbeitnow",
+  jobicy: "Jobicy",
+  adzuna: "Adzuna",
 };
 
 const PLATFORM_COLORS: Record<PlatformSlug, string> = {
@@ -27,6 +31,10 @@ const PLATFORM_COLORS: Record<PlatformSlug, string> = {
   france_travail: "bg-blue-100 text-blue-800 border-blue-200",
   cadremploi: "bg-emerald-100 text-emerald-800 border-emerald-200",
   meteojob: "bg-cyan-100 text-cyan-800 border-cyan-200",
+  remotive: "bg-teal-100 text-teal-800 border-teal-200",
+  arbeitnow: "bg-indigo-100 text-indigo-800 border-indigo-200",
+  jobicy: "bg-fuchsia-100 text-fuchsia-800 border-fuchsia-200",
+  adzuna: "bg-lime-100 text-lime-800 border-lime-200",
 };
 
 export function formatSalary(job: JobOffer): string | null {

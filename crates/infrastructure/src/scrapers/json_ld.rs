@@ -822,3 +822,496 @@ pub(crate) fn resolve_url(base_url: &str, path_or_url: &str) -> String {
         .and_then(|b| b.join(path_or_url))
         .map_or_else(|_| base_url.to_string(), |u| u.to_string())
 }
+
+fn merge_json_skills(explicit: Vec<String>, text: &str) -> Vec<String> {
+    let mut skills = explicit;
+    for inferred in extract_skills(text) {
+        if !skills.iter().any(|s| s.eq_ignore_ascii_case(&inferred)) {
+            skills.push(inferred);
+        }
+    }
+    skills
+}
+
+fn value_id_str(val: Option<&Value>, fallback: String) -> String {
+    val.and_then(|v| {
+        v.as_u64()
+            .map(|n| n.to_string())
+            .or_else(|| v.as_str().map(str::to_string))
+    })
+    .unwrap_or(fallback)
+}
+
+/// Extracts `JobOffer`s from Remotive's public API (`/api/remote-jobs`).
+pub fn extract_remotive_json_offers(json_body: &str, base_url: &str) -> Vec<JobOffer> {
+    let Ok(parsed) = serde_json::from_str::<Value>(json_body) else {
+        return Vec::new();
+    };
+    let Some(items) = parsed.get("jobs").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let now = Utc::now();
+    let mut offers = Vec::new();
+
+    for (idx, item) in items.iter().enumerate() {
+        let Some(title) = item.get("title").and_then(Value::as_str).map(normalize_ws).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let company_name = item
+            .get("company_name")
+            .and_then(Value::as_str)
+            .map(normalize_ws)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Entreprise".to_string());
+        let company_logo = item.get("company_logo").and_then(Value::as_str).map(str::to_string);
+        let description = item
+            .get("description")
+            .and_then(Value::as_str)
+            .map(strip_html_tags)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| title.clone());
+        let city = item
+            .get("candidate_required_location")
+            .and_then(Value::as_str)
+            .map(normalize_ws)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Remote".to_string());
+        let job_type = item.get("job_type").and_then(Value::as_str).unwrap_or_default();
+        let tags: Vec<String> = item
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| t.as_str().map(normalize_ws))
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let url = item
+            .get("url")
+            .and_then(Value::as_str)
+            .map_or_else(|| base_url.to_string(), |u| resolve_url(base_url, u));
+        let published_at = item
+            .get("publication_date")
+            .and_then(Value::as_str)
+            .and_then(parse_date_loose)
+            .unwrap_or(now);
+
+        let mut offer = JobOffer {
+            id: JobId::new_random(),
+            platform: Platform::Remotive,
+            external_id: value_id_str(item.get("id"), format!("remotive-{idx}")),
+            title: title.clone(),
+            company: Company {
+                name: company_name,
+                logo_url: company_logo,
+                website: None,
+                industry: None,
+            },
+            description: description.clone(),
+            location: Location::france(city),
+            contract_type: ContractType::parse_loose(&format!("{job_type} {title}")),
+            remote_policy: RemotePolicy::FullRemote,
+            experience_level: ExperienceLevel::parse_loose(&format!("{title} {description}")),
+            salary: None,
+            skills: merge_json_skills(tags, &format!("{title} {description}")),
+            url,
+            published_at,
+            scraped_at: now,
+            search_id: None,
+            search_criteria: None,
+            expires_at: None,
+        };
+        offer.id = JobId::from_dedup_key(&offer.dedup_key());
+        offers.push(offer);
+    }
+    offers
+}
+
+/// Extracts `JobOffer`s from Arbeitnow's public API (`/api/job-board-api`), filtering by `query` tokens.
+#[allow(clippy::too_many_lines)]
+pub fn extract_arbeitnow_json_offers(
+    json_body: &str,
+    base_url: &str,
+    query: Option<&str>,
+) -> Vec<JobOffer> {
+    let Ok(parsed) = serde_json::from_str::<Value>(json_body) else {
+        return Vec::new();
+    };
+    let Some(items) = parsed.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let tokens: Vec<String> = query
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let now = Utc::now();
+    let mut offers = Vec::new();
+
+    for (idx, item) in items.iter().enumerate() {
+        let Some(title) = item.get("title").and_then(Value::as_str).map(normalize_ws).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let description = item
+            .get("description")
+            .and_then(Value::as_str)
+            .map(strip_html_tags)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| title.clone());
+        let tags: Vec<String> = item
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|t| t.as_str().map(normalize_ws))
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        if !tokens.is_empty() {
+            let haystack = format!("{title} {description} {}", tags.join(" ")).to_ascii_lowercase();
+            if !tokens.iter().any(|tok| haystack.contains(tok)) {
+                continue;
+            }
+        }
+
+        let company_name = item
+            .get("company_name")
+            .and_then(Value::as_str)
+            .map(normalize_ws)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Entreprise".to_string());
+        let city = item
+            .get("location")
+            .and_then(Value::as_str)
+            .map(normalize_ws)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Remote".to_string());
+        let is_remote = item.get("remote").and_then(Value::as_bool).unwrap_or(false);
+        let job_type = item
+            .get("job_types")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let url = item
+            .get("url")
+            .and_then(Value::as_str)
+            .map_or_else(|| base_url.to_string(), |u| resolve_url(base_url, u));
+        let published_at = item
+            .get("created_at")
+            .and_then(Value::as_i64)
+            .and_then(|ts| DateTime::<Utc>::from_timestamp(ts, 0))
+            .unwrap_or(now);
+
+        let mut offer = JobOffer {
+            id: JobId::new_random(),
+            platform: Platform::Arbeitnow,
+            external_id: value_id_str(item.get("slug"), format!("arbeitnow-{idx}")),
+            title: title.clone(),
+            company: Company {
+                name: company_name,
+                logo_url: None,
+                website: None,
+                industry: None,
+            },
+            description: description.clone(),
+            location: Location::france(city),
+            contract_type: ContractType::parse_loose(&format!("{job_type} {title}")),
+            remote_policy: if is_remote {
+                RemotePolicy::FullRemote
+            } else {
+                RemotePolicy::OnSite
+            },
+            experience_level: ExperienceLevel::parse_loose(&format!("{title} {description}")),
+            salary: None,
+            skills: merge_json_skills(tags, &format!("{title} {description}")),
+            url,
+            published_at,
+            scraped_at: now,
+            search_id: None,
+            search_criteria: None,
+            expires_at: None,
+        };
+        offer.id = JobId::from_dedup_key(&offer.dedup_key());
+        offers.push(offer);
+        if offers.len() >= 30 {
+            break;
+        }
+    }
+    offers
+}
+
+/// Extracts `JobOffer`s from Jobicy's public API (`/api/v2/remote-jobs`).
+pub fn extract_jobicy_json_offers(json_body: &str, base_url: &str) -> Vec<JobOffer> {
+    let Ok(parsed) = serde_json::from_str::<Value>(json_body) else {
+        return Vec::new();
+    };
+    let Some(items) = parsed.get("jobs").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let now = Utc::now();
+    let mut offers = Vec::new();
+
+    for (idx, item) in items.iter().enumerate() {
+        let Some(title) = item.get("jobTitle").and_then(Value::as_str).map(normalize_ws).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let company_name = item
+            .get("companyName")
+            .and_then(Value::as_str)
+            .map(normalize_ws)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Entreprise".to_string());
+        let company_logo = item.get("companyLogo").and_then(Value::as_str).map(str::to_string);
+        let description = item
+            .get("jobExcerpt")
+            .and_then(Value::as_str)
+            .map(strip_html_tags)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| title.clone());
+        let city = item
+            .get("jobGeo")
+            .and_then(Value::as_str)
+            .map(normalize_ws)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Remote".to_string());
+        let job_type = item
+            .get("jobType")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let job_level = item.get("jobLevel").and_then(Value::as_str).unwrap_or_default();
+        let sal_min = item.get("annualSalaryMin").and_then(Value::as_f64).map(|v| v.round().max(0.0) as u32);
+        let sal_max = item.get("annualSalaryMax").and_then(Value::as_f64).map(|v| v.round().max(0.0) as u32);
+        let salary = SalaryRange::new(sal_min, sal_max).ok().filter(|s| !s.is_empty());
+        let url = item
+            .get("url")
+            .and_then(Value::as_str)
+            .map_or_else(|| base_url.to_string(), |u| resolve_url(base_url, u));
+        let published_at = item
+            .get("pubDate")
+            .and_then(Value::as_str)
+            .and_then(parse_date_loose)
+            .unwrap_or(now);
+
+        let mut offer = JobOffer {
+            id: JobId::new_random(),
+            platform: Platform::Jobicy,
+            external_id: value_id_str(item.get("id"), format!("jobicy-{idx}")),
+            title: title.clone(),
+            company: Company {
+                name: company_name,
+                logo_url: company_logo,
+                website: None,
+                industry: None,
+            },
+            description: description.clone(),
+            location: Location::france(city),
+            contract_type: ContractType::parse_loose(&format!("{job_type} {title}")),
+            remote_policy: RemotePolicy::FullRemote,
+            experience_level: ExperienceLevel::parse_loose(&format!("{job_level} {title}")),
+            salary,
+            skills: extract_skills(&format!("{title} {description}")),
+            url,
+            published_at,
+            scraped_at: now,
+            search_id: None,
+            search_criteria: None,
+            expires_at: None,
+        };
+        offer.id = JobId::from_dedup_key(&offer.dedup_key());
+        offers.push(offer);
+    }
+    offers
+}
+
+/// Extracts `JobOffer`s from Adzuna's official French API (`/v1/api/jobs/fr/search/1`).
+pub fn extract_adzuna_json_offers(json_body: &str, base_url: &str) -> Vec<JobOffer> {
+    let Ok(parsed) = serde_json::from_str::<Value>(json_body) else {
+        return Vec::new();
+    };
+    let Some(items) = parsed.get("results").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let now = Utc::now();
+    let mut offers = Vec::new();
+
+    for (idx, item) in items.iter().enumerate() {
+        let Some(title) = item.get("title").and_then(Value::as_str).map(strip_html_tags).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let company_name = item
+            .get("company")
+            .and_then(|c| c.get("display_name"))
+            .and_then(Value::as_str)
+            .map(normalize_ws)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Entreprise".to_string());
+        let description = item
+            .get("description")
+            .and_then(Value::as_str)
+            .map(strip_html_tags)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| title.clone());
+        let city = item
+            .get("location")
+            .and_then(|l| l.get("display_name"))
+            .and_then(Value::as_str)
+            .map(normalize_ws)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "France".to_string());
+        let contract_raw = item.get("contract_type").and_then(Value::as_str).unwrap_or_default();
+        let sal_min = item.get("salary_min").and_then(Value::as_f64).map(|v| v.round().max(0.0) as u32);
+        let sal_max = item.get("salary_max").and_then(Value::as_f64).map(|v| v.round().max(0.0) as u32);
+        let salary = SalaryRange::new(sal_min, sal_max).ok().filter(|s| !s.is_empty());
+        let url = item
+            .get("redirect_url")
+            .and_then(Value::as_str)
+            .map_or_else(|| base_url.to_string(), |u| resolve_url(base_url, u));
+        let published_at = item
+            .get("created")
+            .and_then(Value::as_str)
+            .and_then(parse_date_loose)
+            .unwrap_or(now);
+
+        let mut offer = JobOffer {
+            id: JobId::new_random(),
+            platform: Platform::Adzuna,
+            external_id: value_id_str(item.get("id"), format!("adzuna-{idx}")),
+            title: title.clone(),
+            company: Company {
+                name: company_name,
+                logo_url: None,
+                website: None,
+                industry: None,
+            },
+            description: description.clone(),
+            location: Location {
+                department: extract_dept_from_city(&city),
+                city,
+                region: None,
+                country: "France".to_string(),
+            },
+            contract_type: ContractType::parse_loose(&format!("{contract_raw} {title}")),
+            remote_policy: RemotePolicy::parse_loose(&format!("{title} {description}")),
+            experience_level: ExperienceLevel::parse_loose(&format!("{title} {description}")),
+            salary,
+            skills: extract_skills(&format!("{title} {description}")),
+            url,
+            published_at,
+            scraped_at: now,
+            search_id: None,
+            search_criteria: None,
+            expires_at: None,
+        };
+        offer.id = JobId::from_dedup_key(&offer.dedup_key());
+        offers.push(offer);
+    }
+    offers
+}
+
+/// Extracts `JobOffer`s from France Travail's official API v2 (`/partenaire/offresdemploi/v2/offres/search`).
+pub fn extract_france_travail_v2_json_offers(json_body: &str) -> Vec<JobOffer> {
+    let Ok(parsed) = serde_json::from_str::<Value>(json_body) else {
+        return Vec::new();
+    };
+    let Some(items) = parsed.get("resultats").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let now = Utc::now();
+    let mut offers = Vec::new();
+
+    for (idx, item) in items.iter().enumerate() {
+        let Some(title) = item.get("intitule").and_then(Value::as_str).map(normalize_ws).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let id_str = value_id_str(item.get("id"), format!("ft-v2-{idx}"));
+        let company_name = item
+            .get("entreprise")
+            .and_then(|e| e.get("nom"))
+            .and_then(Value::as_str)
+            .map(normalize_ws)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Entreprise".to_string());
+        let description = item
+            .get("description")
+            .and_then(Value::as_str)
+            .map(strip_html_tags)
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| title.clone());
+        let raw_loc = item
+            .get("lieuTravail")
+            .and_then(|l| l.get("libelle"))
+            .and_then(Value::as_str)
+            .map_or_else(|| "France".to_string(), normalize_ws);
+        let (department, city) = if let Some((dept, c)) = raw_loc.split_once(" - ") {
+            (Some(dept.trim().to_string()), c.trim().to_string())
+        } else {
+            (extract_dept_from_city(&raw_loc), raw_loc)
+        };
+        let contract_raw = item.get("typeContrat").and_then(Value::as_str).unwrap_or_default();
+        let explicit_skills: Vec<String> = item
+            .get("competences")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|c| c.get("libelle").and_then(Value::as_str).map(normalize_ws))
+                    .filter(|s| !s.is_empty())
+                    .take(8)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let url = item
+            .get("origineOffre")
+            .and_then(|o| o.get("urlOrigine"))
+            .and_then(Value::as_str)
+            .map_or_else(
+                || format!("https://candidat.francetravail.fr/offres/recherche/detail/{id_str}"),
+                str::to_string,
+            );
+        let published_at = item
+            .get("dateCreation")
+            .and_then(Value::as_str)
+            .and_then(parse_date_loose)
+            .unwrap_or(now);
+
+        let mut offer = JobOffer {
+            id: JobId::new_random(),
+            platform: Platform::FranceTravail,
+            external_id: id_str,
+            title: title.clone(),
+            company: Company {
+                name: company_name,
+                logo_url: None,
+                website: None,
+                industry: None,
+            },
+            description: description.clone(),
+            location: Location {
+                city,
+                department,
+                region: None,
+                country: "France".to_string(),
+            },
+            contract_type: ContractType::parse_loose(&format!("{contract_raw} {title}")),
+            remote_policy: RemotePolicy::parse_loose(&format!("{title} {description}")),
+            experience_level: ExperienceLevel::parse_loose(&format!("{title} {description}")),
+            salary: None,
+            skills: merge_json_skills(explicit_skills, &format!("{title} {description}")),
+            url,
+            published_at,
+            scraped_at: now,
+            search_id: None,
+            search_criteria: None,
+            expires_at: None,
+        };
+        offer.id = JobId::from_dedup_key(&offer.dedup_key());
+        offers.push(offer);
+    }
+    offers
+}

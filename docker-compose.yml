@@ -25,6 +25,7 @@ services:
       SEED_DEMO_ON_START: "0"
       SCRAPE_INTERVAL_SECS: "0"
       RUST_LOG: info
+      CREDENTIAL_VAULT_KEY: jobseekr_local_dev_vault_key_change_in_prod
     ports:
       - "8080:8080"
     depends_on:

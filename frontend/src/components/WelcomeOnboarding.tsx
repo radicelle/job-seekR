@@ -84,6 +84,10 @@ const ALL_PLATFORMS: { slug: PlatformSlug; name: string }[] = [
   { slug: "apec", name: "APEC" },
   { slug: "france_travail", name: "France Travail" },
   { slug: "cadremploi", name: "Cadremploi" },
+  { slug: "remotive", name: "Remotive" },
+  { slug: "arbeitnow", name: "Arbeitnow" },
+  { slug: "jobicy", name: "Jobicy" },
+  { slug: "adzuna", name: "Adzuna" },
 ];
 
 const DEFAULT_SELECTED_PLATFORMS: PlatformSlug[] = [
@@ -91,6 +95,10 @@ const DEFAULT_SELECTED_PLATFORMS: PlatformSlug[] = [
   "free_work",
   "hello_work",
   "meteojob",
+  "france_travail",
+  "remotive",
+  "arbeitnow",
+  "jobicy",
 ];
 
 interface WelcomeOnboardingProps {

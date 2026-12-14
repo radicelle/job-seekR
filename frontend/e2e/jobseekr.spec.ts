@@ -280,7 +280,7 @@ test("renders clean user-facing UI without dev jargon, all 8 platforms, and job 
     (await page.locator("aside").innerText());
   expect(chromeText).not.toMatch(/WASM|DDD|Scraper|Scraping|OpenAPI|pure-player|Filtres génériques/i);
 
-  // All 8 platforms
+  // All 12 platforms
   for (const name of [
     "LinkedIn",
     "Welcome to the Jungle",
@@ -290,6 +290,10 @@ test("renders clean user-facing UI without dev jargon, all 8 platforms, and job 
     "France Travail",
     "Cadremploi",
     "Meteojob",
+    "Remotive",
+    "Arbeitnow",
+    "Jobicy",
+    "Adzuna",
   ]) {
     await expect(page.getByTestId("platform-filters")).toContainText(name);
   }
@@ -572,6 +576,68 @@ test.describe("TanStack Router & History State Preservation", () => {
     await expect(page.getByTestId("welcome-onboarding")).toBeVisible();
 
     await page.goBack();
+    await expect(page).toHaveURL(/\/jobs/);
+  });
+
+  test("navigates to /integrations, connects and disconnects OAuth2 provider securely", async ({
+    page,
+  }) => {
+    let connected = false;
+    await page.route("**/api/v1/integrations", async (route) => {
+      if (route.request().method() === "POST") {
+        connected = true;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            provider: "france_travail",
+            display_name: "France Travail (API Officielle v2)",
+            auth_type: "oauth2_client_credentials",
+            connected: true,
+            client_id_masked: "PAR_...5678",
+            docs_url: "https://francetravail.io/data/api/offres-emploi",
+            description: "OAuth2 officiel",
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([
+          {
+            provider: "france_travail",
+            display_name: "France Travail (API Officielle v2)",
+            auth_type: "oauth2_client_credentials",
+            connected,
+            client_id_masked: connected ? "PAR_...5678" : null,
+            docs_url: "https://francetravail.io/data/api/offres-emploi",
+            description: "OAuth2 officiel",
+          },
+        ]),
+      });
+    });
+    await page.route("**/api/v1/integrations/*", async (route) => {
+      connected = false;
+      await route.fulfill({ status: 204 });
+    });
+
+    await page.goto("/jobs");
+    await page.getByTestId("integrations-nav-btn").click();
+    await expect(page).toHaveURL(/\/integrations/);
+    await expect(page.getByTestId("integrations-page")).toBeVisible();
+
+    await page.getByTestId("integration-id-france_travail").fill("PAR_jobseekr_12345678");
+    await page.getByTestId("integration-secret-france_travail").fill("super_secret_999");
+    await page.getByTestId("integration-submit-france_travail").click();
+
+    await expect(page.getByTestId("integration-status-france_travail")).toContainText("PAR_...5678");
+    await expect(page.getByTestId("integrations-page")).not.toContainText("super_secret_999");
+
+    await page.getByTestId("integration-disconnect-france_travail").click();
+    await expect(page.getByTestId("integration-status-france_travail")).toContainText("Non connecté");
+
+    await page.getByTestId("integrations-back-btn").click();
     await expect(page).toHaveURL(/\/jobs/);
   });
 });

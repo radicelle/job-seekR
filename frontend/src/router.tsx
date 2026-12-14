@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { FilterSidebar } from "./components/FilterSidebar";
 import { Header } from "./components/Header";
+import { IntegrationsPage } from "./components/IntegrationsPage";
 import { JobDetailDrawer } from "./components/JobDetailDrawer";
 import { JobList } from "./components/JobList";
 import { PlatformStatusBar } from "./components/PlatformStatusBar";
@@ -59,6 +60,10 @@ const VALID_PLATFORMS = new Set<PlatformSlug>([
   "france_travail",
   "cadremploi",
   "meteojob",
+  "remotive",
+  "arbeitnow",
+  "jobicy",
+  "adzuna",
 ]);
 const VALID_CONTRACTS = new Set<ContractType>([
   "cdi",
@@ -288,6 +293,10 @@ function JobsDashboardPage() {
     void triggerSearch(filter);
   }, [triggerSearch, filter]);
 
+  const handleOpenIntegrations = useCallback(() => {
+    void navigate({ to: "/integrations" });
+  }, [navigate]);
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <Header
@@ -295,6 +304,7 @@ function JobsDashboardPage() {
         onTriggerScrape={handleSearchSubmit}
         activeDomainLabel={domainFocus?.label ?? null}
         onChangeDomain={handleChangeDomain}
+        onOpenIntegrations={handleOpenIntegrations}
       />
 
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
@@ -431,9 +441,21 @@ const jobDetailRoute = createRoute({
   component: JobDetailPage,
 });
 
+function IntegrationsRoutePage() {
+  const navigate = useNavigate();
+  return <IntegrationsPage onBack={() => void navigate({ to: "/jobs" })} />;
+}
+
+const integrationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/integrations",
+  component: IntegrationsRoutePage,
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   welcomeRoute,
+  integrationsRoute,
   jobsRoute.addChildren([jobDetailRoute]),
 ]);
 

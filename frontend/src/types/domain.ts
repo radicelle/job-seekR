@@ -6,7 +6,11 @@ export type PlatformSlug =
   | "free_work"
   | "france_travail"
   | "cadremploi"
-  | "meteojob";
+  | "meteojob"
+  | "remotive"
+  | "arbeitnow"
+  | "jobicy"
+  | "adzuna";
 
 export type ContractType =
   | "cdi"
@@ -86,6 +90,16 @@ export interface SearchCriterion {
   platforms: PlatformSlug[];
   query: string | null;
   location: string | null;
+}
+
+export interface IntegrationStatus {
+  provider: string;
+  display_name: string;
+  auth_type: string;
+  connected: boolean;
+  client_id_masked: string | null;
+  docs_url: string;
+  description: string;
 }
 
 export interface JobFilter {

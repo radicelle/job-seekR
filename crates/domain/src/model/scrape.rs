@@ -83,3 +83,23 @@ pub struct PlatformStatus {
     pub last_status: Option<ScrapeStatus>,
     pub last_scraped_at: Option<DateTime<Utc>>,
 }
+
+/// Decrypted provider `OAuth2` / API credentials (never serialized to HTTP responses).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderCredentials {
+    pub client_id: String,
+    pub client_secret: String,
+}
+
+/// Safe public view of an external provider integration (secrets never exposed).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct IntegrationStatus {
+    pub provider: String,
+    pub display_name: String,
+    pub auth_type: String,
+    pub connected: bool,
+    pub client_id_masked: Option<String>,
+    pub docs_url: String,
+    pub description: String,
+}

@@ -1,12 +1,12 @@
 use jobseekr_domain::model::job::{ContractType, ExperienceLevel, RemotePolicy};
 use jobseekr_domain::model::platform::Platform;
-use jobseekr_domain::model::scrape::ScrapeStatus;
+use jobseekr_domain::model::scrape::{ProviderCredentials, ScrapeStatus};
 use jobseekr_domain::ports::JobScraper;
 use jobseekr_infrastructure::scrapers::geo::FrenchGeoResolver;
 use jobseekr_infrastructure::scrapers::http_client::HttpScraperClient;
 use jobseekr_infrastructure::scrapers::platforms::{
-    apec, cadremploi, france_travail, freework, hellowork, linkedin, meteojob,
-    welcome_to_the_jungle,
+    adzuna, apec, arbeitnow, cadremploi, france_travail, freework, hellowork, jobicy, linkedin,
+    meteojob, remotive, welcome_to_the_jungle,
 };
 use wiremock::matchers::{method, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -376,4 +376,71 @@ async fn france_travail_and_freework_resolve_french_commune_via_geo_api() {
         .await;
     assert_eq!(freework_out.offers.len(), 1);
     assert_eq!(freework_out.offers[0].location.city, "Caen");
+}
+
+#[tokio::test]
+async fn remotive_arbeitnow_jobicy_and_adzuna_json_apis_extract_offers() {
+    let http = HttpScraperClient::new();
+
+    let rem_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"jobs":[{"id":1,"title":"Senior Rust Engineer","company_name":"RemoteCo","candidate_required_location":"Europe","job_type":"full_time","description":"<p>Rust & PostgreSQL</p>","tags":["Rust"],"url":"https://remotive.com/jobs/1","publication_date":"2026-12-12T10:00:00"}]}"#,
+        ))
+        .mount(&rem_server)
+        .await;
+    let rem_out = remotive(rem_server.uri(), http.clone())
+        .scrape(Some("Rust"), None)
+        .await;
+    assert_eq!(rem_out.offers.len(), 1);
+    assert_eq!(rem_out.offers[0].platform, Platform::Remotive);
+    assert_eq!(rem_out.offers[0].remote_policy, RemotePolicy::FullRemote);
+
+    let arb_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":[{"slug":"rust-dev-1","title":"Rust Backend Developer","company_name":"EuroTech","description":"Axum + Docker","remote":true,"url":"https://www.arbeitnow.com/jobs/1","tags":["Rust"],"job_types":["full time"],"location":"Remote","created_at":1797263726}]}"#,
+        ))
+        .mount(&arb_server)
+        .await;
+    let arb_out = arbeitnow(arb_server.uri(), http.clone())
+        .scrape(Some("Rust"), None)
+        .await;
+    assert_eq!(arb_out.offers.len(), 1);
+    assert_eq!(arb_out.offers[0].platform, Platform::Arbeitnow);
+
+    let jobicy_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"jobs":[{"id":2,"jobTitle":"AI Software Engineer","companyName":"Supabase","jobGeo":"France","jobType":["Full-Time"],"jobLevel":"Senior","jobExcerpt":"Rust & Python","url":"https://jobicy.com/jobs/2","pubDate":"2026-12-14T08:00:00+00:00","annualSalaryMin":70000,"annualSalaryMax":95000}]}"#,
+        ))
+        .mount(&jobicy_server)
+        .await;
+    let jobicy_out = jobicy(jobicy_server.uri(), http.clone())
+        .scrape(Some("Rust"), None)
+        .await;
+    assert_eq!(jobicy_out.offers.len(), 1);
+    assert_eq!(jobicy_out.offers[0].platform, Platform::Jobicy);
+
+    let adzuna_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"results":[{"id":"az-1","title":"Développeur Rust","description":"Backend Rust","company":{"display_name":"FrenchCo"},"location":{"display_name":"Caen (14)"},"contract_type":"permanent","salary_min":50000,"salary_max":65000,"redirect_url":"https://www.adzuna.fr/details/1","created":"2026-12-14T10:00:00Z"}]}"#,
+        ))
+        .mount(&adzuna_server)
+        .await;
+    let adzuna_out = adzuna(
+        adzuna_server.uri(),
+        http,
+        None,
+        Some(ProviderCredentials {
+            client_id: "test_id".to_string(),
+            client_secret: "test_key".to_string(),
+        }),
+    )
+    .scrape(Some("Rust"), Some("Caen"))
+    .await;
+    assert_eq!(adzuna_out.offers.len(), 1);
+    assert_eq!(adzuna_out.offers[0].platform, Platform::Adzuna);
+    assert_eq!(adzuna_out.offers[0].location.department.as_deref(), Some("14"));
 }
