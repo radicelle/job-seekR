@@ -2,13 +2,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use jobseekr_domain::errors::DomainError;
 use jobseekr_domain::model::facets::JobSearchResponse;
 use jobseekr_domain::model::filter::JobFilter;
 use jobseekr_domain::model::job::{JobId, JobOffer};
 use jobseekr_domain::model::platform::Platform;
-use jobseekr_domain::model::scrape::{PlatformStatus, ScrapeRun};
+use jobseekr_domain::model::scrape::{PlatformStatus, ScrapeRun, SearchSession};
 use jobseekr_domain::ports::{JobRepository, ScrapeRunRepository};
 use jobseekr_domain::services::filtering::filter_and_rank_jobs;
 use tokio::sync::RwLock;
@@ -17,6 +17,7 @@ use tokio::sync::RwLock;
 #[derive(Debug, Default, Clone)]
 pub struct InMemoryJobRepository {
     offers: Arc<RwLock<HashMap<String, JobOffer>>>,
+    sessions: Arc<RwLock<Vec<SearchSession>>>,
 }
 
 impl InMemoryJobRepository {
@@ -57,6 +58,24 @@ impl JobRepository for InMemoryJobRepository {
             *counts.entry(offer.platform).or_insert(0) += 1;
         }
         Ok(counts.into_iter().collect())
+    }
+
+    async fn record_search_session(&self, session: &SearchSession) -> Result<(), DomainError> {
+        let mut guard = self.sessions.write().await;
+        guard.push(session.clone());
+        Ok(())
+    }
+
+    async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u32, DomainError> {
+        let mut offers_guard = self.offers.write().await;
+        let before = offers_guard.len();
+        offers_guard.retain(|_, o| o.expires_at.is_none_or(|exp| exp >= now));
+        let purged = before.saturating_sub(offers_guard.len());
+        drop(offers_guard);
+
+        let mut sessions_guard = self.sessions.write().await;
+        sessions_guard.retain(|s| s.expires_at >= now);
+        Ok(u32::try_from(purged).unwrap_or(u32::MAX))
     }
 }
 

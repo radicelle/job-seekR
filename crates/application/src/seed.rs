@@ -169,6 +169,9 @@ pub fn demo_french_jobs() -> Vec<JobOffer> {
                     url: url.to_string(),
                     published_at: now - Duration::days(days_ago),
                     scraped_at: now,
+                    search_id: None,
+                    search_criteria: None,
+                    expires_at: None,
                 };
                 offer.id = JobId::from_dedup_key(&offer.dedup_key());
                 offer

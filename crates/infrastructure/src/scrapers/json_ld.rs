@@ -219,6 +219,9 @@ fn parse_job_posting_obj(obj: &Value, platform: Platform, base_url: &str) -> Opt
         url: resolved_url,
         published_at,
         scraped_at: Utc::now(),
+        search_id: None,
+        search_criteria: None,
+        expires_at: None,
     };
     offer.id = JobId::from_dedup_key(&offer.dedup_key());
     Some(offer)
@@ -355,6 +358,9 @@ fn extract_html_cards(
             url,
             published_at: now,
             scraped_at: now,
+            search_id: None,
+            search_criteria: None,
+            expires_at: None,
         };
         offer.id = JobId::from_dedup_key(&offer.dedup_key());
         offers.push(offer);
@@ -459,6 +465,9 @@ pub fn extract_linkedin_guest_cards(html: &str, base_url: &str) -> Vec<JobOffer>
             url,
             published_at,
             scraped_at: now,
+            search_id: None,
+            search_criteria: None,
+            expires_at: None,
         };
         offer.id = JobId::from_dedup_key(&offer.dedup_key());
         offers.push(offer);
@@ -650,6 +659,9 @@ pub fn extract_freework_json_offers(json_body: &str, base_url: &str) -> Vec<JobO
             url,
             published_at,
             scraped_at: now,
+            search_id: None,
+            search_criteria: None,
+            expires_at: None,
         };
         offer.id = JobId::from_dedup_key(&offer.dedup_key());
         offers.push(offer);

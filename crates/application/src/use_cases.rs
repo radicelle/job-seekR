@@ -7,7 +7,10 @@ use jobseekr_domain::model::facets::JobSearchResponse;
 use jobseekr_domain::model::filter::{JobFilter, validate_filter};
 use jobseekr_domain::model::job::{JobId, JobOffer};
 use jobseekr_domain::model::platform::Platform;
-use jobseekr_domain::model::scrape::{PlatformStatus, ScrapeRun, ScrapeStatus, ScrapeTriggerReport};
+use jobseekr_domain::model::scrape::{
+    DEFAULT_JOB_TTL_DAYS, PlatformStatus, ScrapeRun, ScrapeStatus, ScrapeTriggerReport,
+    SearchCriterion, SearchSession,
+};
 use jobseekr_domain::ports::{JobRepository, JobScraper, ScrapeRunRepository};
 use jobseekr_domain::services::dedup::deduplicate_offers;
 use tokio::sync::Semaphore;
@@ -88,65 +91,114 @@ impl ScrapePlatformsUseCase {
         query: Option<String>,
         location: Option<String>,
     ) -> Result<ScrapeTriggerReport, DomainError> {
-        let selected: Vec<Arc<dyn JobScraper>> = match platforms {
-            Some(ref list) if !list.is_empty() => self
-                .scrapers
-                .iter()
-                .filter(|s| list.contains(&s.platform()))
-                .cloned()
-                .collect(),
-            _ => self.scrapers.clone(),
+        let criterion = SearchCriterion {
+            platforms: platforms.unwrap_or_default(),
+            query,
+            location,
         };
+        self.execute_batch(vec![criterion], None).await
+    }
+
+    /// Executes a batch of search criteria in parallel across matching platforms,
+    /// attaches a shared `search_id`, `search_criteria`, and TTL (default 14 days),
+    /// purges expired rows, and stores all scraped results.
+    #[tracing::instrument(skip(self))]
+    #[allow(clippy::too_many_lines)]
+    pub async fn execute_batch(
+        &self,
+        criteria: Vec<SearchCriterion>,
+        ttl_days: Option<u32>,
+    ) -> Result<ScrapeTriggerReport, DomainError> {
+        let now = Utc::now();
+        let ttl = i64::from(ttl_days.unwrap_or(DEFAULT_JOB_TTL_DAYS as u32).clamp(1, 90));
+        let expires_at = now + chrono::Duration::days(ttl);
+        let search_id = Uuid::new_v4();
+
+        let effective_criteria = if criteria.is_empty() {
+            vec![SearchCriterion::default()]
+        } else {
+            criteria
+        };
+
+        let purged_expired = self.job_repo.purge_expired(now).await?;
+        let session = SearchSession {
+            id: search_id,
+            criteria: effective_criteria.clone(),
+            created_at: now,
+            expires_at,
+        };
+        self.job_repo.record_search_session(&session).await?;
 
         let timeout_dur = self.per_platform_timeout;
         let semaphore = Arc::new(Semaphore::new(4));
         let mut join_set = JoinSet::new();
 
-        for scraper in selected {
-            let permit = Arc::clone(&semaphore);
-            let q_owned = query.clone();
-            let loc_owned = location.clone();
-            join_set.spawn(async move {
-                let _acquired = permit.acquire_owned().await;
-                let platform = scraper.platform();
-                let started_at = Utc::now();
-                let timer = Instant::now();
+        for criterion in effective_criteria {
+            let selected: Vec<Arc<dyn JobScraper>> = if criterion.platforms.is_empty() {
+                self.scrapers.clone()
+            } else {
+                self.scrapers
+                    .iter()
+                    .filter(|s| criterion.platforms.contains(&s.platform()))
+                    .cloned()
+                    .collect()
+            };
 
-                let outcome = if let Ok(res) = tokio::time::timeout(
-                    timeout_dur,
-                    scraper.scrape(q_owned.as_deref(), loc_owned.as_deref()),
-                )
-                .await
-                {
-                    res
-                } else {
-                    warn!(%platform, "platform scrape timed out");
-                    jobseekr_domain::ports::ScraperOutcome {
-                        platform,
-                        status: ScrapeStatus::Failed,
-                        offers: Vec::new(),
-                        error_message: Some("scrape timed out".to_string()),
+            for scraper in selected {
+                let permit = Arc::clone(&semaphore);
+                let crit_owned = criterion.clone();
+                join_set.spawn(async move {
+                    let _acquired = permit.acquire_owned().await;
+                    let platform = scraper.platform();
+                    let started_at = Utc::now();
+                    let timer = Instant::now();
+
+                    let mut outcome = if let Ok(res) = tokio::time::timeout(
+                        timeout_dur,
+                        scraper.scrape(
+                            crit_owned.query.as_deref(),
+                            crit_owned.location.as_deref(),
+                        ),
+                    )
+                    .await
+                    {
+                        res
+                    } else {
+                        warn!(%platform, "platform scrape timed out");
+                        jobseekr_domain::ports::ScraperOutcome {
+                            platform,
+                            status: ScrapeStatus::Failed,
+                            offers: Vec::new(),
+                            error_message: Some("scrape timed out".to_string()),
+                        }
+                    };
+
+                    for offer in &mut outcome.offers {
+                        offer.search_id = Some(search_id);
+                        offer.search_criteria = Some(crit_owned.clone());
+                        offer.expires_at = Some(expires_at);
                     }
-                };
 
-                let finished_at = Utc::now();
-                let duration_ms = timer.elapsed().as_millis() as u64;
-                let jobs_found = outcome.offers.len() as u32;
+                    let finished_at = Utc::now();
+                    let duration_ms = timer.elapsed().as_millis() as u64;
+                    let jobs_found = outcome.offers.len() as u32;
 
-                let run = ScrapeRun {
-                    id: Uuid::new_v4(),
-                    platform,
-                    status: outcome.status,
-                    jobs_found,
-                    jobs_upserted: 0,
-                    duration_ms,
-                    error_message: outcome.error_message,
-                    started_at,
-                    finished_at,
-                };
+                    let run = ScrapeRun {
+                        id: Uuid::new_v4(),
+                        search_id: Some(search_id),
+                        platform,
+                        status: outcome.status,
+                        jobs_found,
+                        jobs_upserted: 0,
+                        duration_ms,
+                        error_message: outcome.error_message,
+                        started_at,
+                        finished_at,
+                    };
 
-                (run, outcome.offers)
-            });
+                    (run, outcome.offers)
+                });
+            }
         }
 
         let mut outcomes = Vec::new();
@@ -180,9 +232,18 @@ impl ScrapePlatformsUseCase {
             self.run_repo.record_run(run).await?;
         }
 
-        info!(total_found, total_upserted, "scrape cycle finished");
+        info!(
+            %search_id,
+            purged_expired,
+            total_found,
+            total_upserted,
+            "scrape cycle finished"
+        );
 
         Ok(ScrapeTriggerReport {
+            search_id: Some(search_id),
+            expires_at: Some(expires_at),
+            purged_expired,
             total_found,
             total_upserted,
             runs,

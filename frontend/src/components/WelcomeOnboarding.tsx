@@ -157,8 +157,8 @@ export function WelcomeOnboarding({
                 Bienvenue sur job-seekR
               </h1>
               <p className="text-sm text-slate-500">
-                Configuration unique : ciblez votre domaine pour éviter le rate
-                limiting et ne scraper que des offres pertinentes.
+                Choisissez votre domaine pour personnaliser votre recherche et
+                n&apos;afficher que des offres pertinentes.
               </p>
             </div>
           </div>

@@ -58,6 +58,9 @@ fn generate_offers(count: usize) -> Vec<JobOffer> {
                 url: format!("https://example.fr/job/{i}"),
                 published_at: now,
                 scraped_at: now,
+                search_id: None,
+                search_criteria: None,
+                expires_at: None,
             }
         })
         .collect()

@@ -2,9 +2,123 @@ use chrono::{DateTime, Duration, Utc};
 
 use crate::model::facets::JobSearchResponse;
 use crate::model::filter::{JobFilter, SortBy, validate_filter};
-use crate::model::job::JobOffer;
+use crate::model::job::{JobOffer, RemotePolicy};
 use crate::services::facets::compute_facets;
 use crate::errors::DomainError;
+
+/// Parsed multi-city / French region location filter criteria (`OR` semantics).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocationCriteria {
+    pub terms: Vec<String>,
+    pub include_remote: bool,
+}
+
+/// Lowercases `input` and folds common French diacritics for accent-tolerant matching.
+pub fn fold_accents_lower(input: &str) -> String {
+    input
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect()
+}
+
+/// Splits a location query on `,`, `;`, or `|` and expands known French regions/zones
+/// (e.g. `IDF`, `Bretagne`, `PACA`, `Remote`) into matching cities and department codes.
+pub fn expand_location_terms(raw_location: &str) -> LocationCriteria {
+    let mut criteria = LocationCriteria::default();
+    for part in raw_location.split([',', ';', '|']) {
+        let folded = fold_accents_lower(part.trim());
+        if folded.is_empty() {
+            continue;
+        }
+        match folded.as_str() {
+            "idf" | "ile-de-france" | "ile de france" | "region parisienne" => {
+                criteria.terms.extend(
+                    ["ile-de-france", "paris", "75", "77", "78", "91", "92", "93", "94", "95"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+            }
+            "auvergne-rhone-alpes" | "rhone-alpes" | "ara" => {
+                criteria.terms.extend(
+                    ["auvergne-rhone-alpes", "rhone-alpes", "lyon", "grenoble", "annecy", "69", "38", "01", "42", "73", "74", "63"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+            }
+            "paca" | "provence" | "cote d'azur" => {
+                criteria.terms.extend(
+                    ["provence", "paca", "marseille", "nice", "toulon", "aix", "13", "06", "83", "84"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+            }
+            "occitanie" => {
+                criteria.terms.extend(
+                    ["occitanie", "toulouse", "montpellier", "31", "34", "30"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+            }
+            "nouvelle-aquitaine" | "aquitaine" => {
+                criteria.terms.extend(
+                    ["nouvelle-aquitaine", "aquitaine", "bordeaux", "33", "64", "86"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+            }
+            "bretagne" => {
+                criteria.terms.extend(
+                    ["bretagne", "rennes", "brest", "35", "29", "22", "56"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+            }
+            "pays de la loire" => {
+                criteria.terms.extend(
+                    ["pays de la loire", "nantes", "angers", "44", "49", "72", "85"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+            }
+            "hauts-de-france" | "nord" => {
+                criteria.terms.extend(
+                    ["hauts-de-france", "lille", "59", "62", "80"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+            }
+            "grand est" | "alsace" | "lorraine" => {
+                criteria.terms.extend(
+                    ["grand est", "strasbourg", "nancy", "metz", "reims", "67", "68", "54", "57", "51"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+            }
+            "normandie" => {
+                criteria.terms.extend(
+                    ["normandie", "caen", "rouen", "le havre", "14", "76", "50", "27", "61"]
+                        .into_iter()
+                        .map(str::to_string),
+                );
+            }
+            "remote" | "teletravail" | "full remote" => {
+                criteria.include_remote = true;
+                criteria.terms.push("remote".to_string());
+            }
+            _ => criteria.terms.push(folded),
+        }
+    }
+    criteria
+}
 
 /// Case-insensitive substring check without allocating a new lowercase `String`
 /// when both haystack and needle are ASCII, falling back cleanly for Unicode.
@@ -24,6 +138,14 @@ pub fn contains_case_insensitive(haystack: &str, needle: &str) -> bool {
 
 /// Evaluates whether `job` satisfies all criteria in `filter`.
 pub fn matches_filter(job: &JobOffer, filter: &JobFilter, now: DateTime<Utc>) -> bool {
+    if job.expires_at.is_some_and(|exp| exp < now) {
+        return false;
+    }
+    if let Some(sid) = filter.search_id
+        && job.search_id != Some(sid)
+    {
+        return false;
+    }
     if !filter.platforms.is_empty() && !filter.platforms.contains(&job.platform) {
         return false;
     }
@@ -65,19 +187,22 @@ pub fn matches_filter(job: &JobOffer, filter: &JobFilter, now: DateTime<Utc>) ->
     }
 
     if let Some(loc_q) = filter.location.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let city_match = contains_case_insensitive(&job.location.city, loc_q);
-        let dept_match = job
-            .location
-            .department
-            .as_deref()
-            .is_some_and(|d| contains_case_insensitive(d, loc_q));
-        let region_match = job
-            .location
-            .region
-            .as_deref()
-            .is_some_and(|r| contains_case_insensitive(r, loc_q));
-        if !city_match && !dept_match && !region_match {
-            return false;
+        let criteria = expand_location_terms(loc_q);
+        if !criteria.terms.is_empty() || criteria.include_remote {
+            let city_folded = fold_accents_lower(&job.location.city);
+            let dept_folded = job.location.department.as_deref().map(fold_accents_lower);
+            let region_folded = job.location.region.as_deref().map(fold_accents_lower);
+
+            let remote_match =
+                criteria.include_remote && job.remote_policy == RemotePolicy::FullRemote;
+            let term_match = criteria.terms.iter().any(|term| {
+                city_folded.contains(term)
+                    || dept_folded.as_deref().is_some_and(|d| d.contains(term))
+                    || region_folded.as_deref().is_some_and(|r| r.contains(term))
+            });
+            if !remote_match && !term_match {
+                return false;
+            }
         }
     }
 

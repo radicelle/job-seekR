@@ -53,11 +53,14 @@ export function App() {
   const [selectedJob, setSelectedJob] = useState<JobOffer | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
-  const loadInitialData = useCallback(async () => {
+  const loadInitialData = useCallback(async (activeFilter?: JobFilter) => {
     setLoading(true);
     try {
+      const queryFilter = activeFilter
+        ? { ...activeFilter, page: 1, page_size: 100 }
+        : { ...DEFAULT_FILTER, page_size: 100 };
       const [jobsRes, platRes] = await Promise.all([
-        fetchJobs({ ...DEFAULT_FILTER, page_size: 100 }),
+        fetchJobs(queryFilter),
         fetchPlatforms(),
       ]);
       setAllJobs(jobsRes.items);
@@ -84,7 +87,6 @@ export function App() {
   const displayedJobs = wasmResult?.items ?? allJobs;
   const totalCount = wasmResult?.total ?? displayedJobs.length;
   const facets = wasmResult?.facets ?? EMPTY_FACETS;
-  const elapsedMs = wasmResult?.elapsed_ms ?? 0;
 
   const handleCompleteOnboarding = async (pref: DomainFocusPreference) => {
     try {
@@ -109,11 +111,11 @@ export function App() {
         pref.platforms
       );
       setScrapeToast(
-        `Recherche "${pref.label}" lancée : ${report.total_found} offres trouvées (${report.total_upserted} enregistrées).`
+        `Recherche "${pref.label}" lancée : ${report.total_found} offres trouvées.`
       );
       await loadInitialData();
     } catch {
-      setScrapeToast("Impossible de contacter le backend de scraping.");
+      setScrapeToast("Impossible de charger les offres pour le moment.");
     } finally {
       setScraping(false);
     }
@@ -132,19 +134,23 @@ export function App() {
     setScraping(true);
     setScrapeToast(null);
     try {
+      const rawLoc = filter.location?.trim() || domainFocus?.location || null;
+      const scrapeLocation = rawLoc
+        ? rawLoc.split(/[,;|]/)[0]?.trim() || "France"
+        : null;
       const report = await triggerScrapeAll(
         filter.query || domainFocus?.query || null,
-        filter.location || domainFocus?.location || null,
+        scrapeLocation,
         filter.platforms.length > 0
           ? filter.platforms
           : domainFocus?.platforms ?? null
       );
       setScrapeToast(
-        `Scraping terminé : ${report.total_found} offres trouvées (${report.total_upserted} enregistrées).`
+        `Recherche terminée : ${report.total_found} offres trouvées.`
       );
-      await loadInitialData();
+      await loadInitialData(filter);
     } catch {
-      setScrapeToast("Impossible de contacter le backend de scraping.");
+      setScrapeToast("Impossible de charger les offres pour le moment.");
     } finally {
       setScraping(false);
     }
@@ -164,8 +170,6 @@ export function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <Header
-        wasmReady={wasmReady}
-        elapsedMs={elapsedMs}
         scraping={scraping}
         onTriggerScrape={handleTriggerScrape}
         activeDomainLabel={domainFocus.label}
@@ -187,6 +191,7 @@ export function App() {
           location={filter.location ?? ""}
           sortBy={filter.sort_by}
           total={totalCount}
+          searching={scraping}
           onQueryChange={(q) =>
             setFilter((prev) => ({ ...prev, page: 1, query: q || null }))
           }
@@ -196,6 +201,7 @@ export function App() {
           onSortChange={(sort_by) =>
             setFilter((prev) => ({ ...prev, page: 1, sort_by }))
           }
+          onSearchSubmit={handleTriggerScrape}
           onToggleMobileFilters={() => setMobileFiltersOpen(true)}
         />
 

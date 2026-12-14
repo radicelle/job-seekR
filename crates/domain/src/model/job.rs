@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::errors::DomainError;
 use crate::model::platform::Platform;
+use crate::model::scrape::SearchCriterion;
 
 /// Strongly-typed identifier for a `JobOffer`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -370,6 +371,12 @@ pub struct JobOffer {
     pub url: String,
     pub published_at: DateTime<Utc>,
     pub scraped_at: DateTime<Utc>,
+    #[serde(default)]
+    pub search_id: Option<Uuid>,
+    #[serde(default)]
+    pub search_criteria: Option<SearchCriterion>,
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
 }
 
 impl JobOffer {

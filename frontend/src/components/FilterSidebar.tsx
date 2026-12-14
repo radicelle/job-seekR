@@ -44,7 +44,7 @@ export function FilterSidebar({
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold uppercase tracking-wider text-slate-700">
-          Filtres génériques
+          Filtres
         </h2>
         <div className="flex items-center gap-2">
           <button
@@ -69,7 +69,7 @@ export function FilterSidebar({
       {/* French Pure-Player Platforms */}
       <div data-testid="platform-filters" className="space-y-2">
         <h3 className="text-xs font-semibold text-slate-500">
-          Plateformes France
+          Plateformes
         </h3>
         <div className="space-y-1.5">
           {(metadata?.platforms ?? []).map((p) => {
@@ -234,6 +234,8 @@ export function FilterSidebar({
         </div>
         <input
           type="range"
+          aria-label="Salaire minimum annuel"
+          data-testid="salary-slider"
           min={0}
           max={120000}
           step={5000}

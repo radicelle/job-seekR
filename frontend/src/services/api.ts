@@ -4,6 +4,7 @@ import type {
   PlatformSlug,
   PlatformStatus,
   ScrapeTriggerReport,
+  SearchCriterion,
 } from "../types/domain";
 
 const BASE = "/api/v1";
@@ -31,7 +32,9 @@ export async function fetchPlatforms(): Promise<PlatformStatus[]> {
 export async function triggerScrapeAll(
   query?: string | null,
   location?: string | null,
-  platforms?: PlatformSlug[] | null
+  platforms?: PlatformSlug[] | null,
+  criteria?: SearchCriterion[] | null,
+  ttlDays?: number
 ): Promise<ScrapeTriggerReport> {
   const resp = await fetch(`${BASE}/scrapes`, {
     method: "POST",
@@ -40,6 +43,8 @@ export async function triggerScrapeAll(
       platforms: platforms && platforms.length > 0 ? platforms : null,
       query: query || null,
       location: location || null,
+      criteria: criteria && criteria.length > 0 ? criteria : null,
+      ttl_days: ttlDays ?? null,
     }),
   });
   if (!resp.ok) {

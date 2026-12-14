@@ -77,6 +77,15 @@ export interface JobOffer {
   url: string;
   published_at: string;
   scraped_at: string;
+  search_id?: string | null;
+  search_criteria?: SearchCriterion | null;
+  expires_at?: string | null;
+}
+
+export interface SearchCriterion {
+  platforms: PlatformSlug[];
+  query: string | null;
+  location: string | null;
 }
 
 export interface JobFilter {
@@ -147,6 +156,9 @@ export interface ScrapeRun {
 }
 
 export interface ScrapeTriggerReport {
+  search_id?: string | null;
+  expires_at?: string | null;
+  purged_expired?: number;
   total_found: number;
   total_upserted: number;
   runs: ScrapeRun[];

@@ -26,6 +26,12 @@ High-performance, modern French pure-player job aggregator built with **Rust (Ed
 
 > Regenerate annotated screenshots against a running stack (`http://localhost:3000`) via `cd frontend && node scripts/capture-screenshots.mjs`.
 
+## Key Features
+
+- **Parallel Multi-Criteria Scraping & Search Sessions (14-Day TTL)**: `POST /api/v1/scrapes` accepts a `criteria` list (`[{ query, location, platforms }, ...]`) executed concurrently across platforms under a single `search_id` (`search_sessions`). Every stored offer in `job_offers` is tagged with `search_id`, `search_criteria` (`JSONB`), and `expires_at` (14-day default TTL). Expired rows are automatically purged on each scrape and excluded from search results, and `POST /api/v1/jobs/search` / `GET /api/v1/jobs` support filtering by `search_id`.
+- **Multi-City & French Zone Location Filtering**: Supports comma/semicolon-separated cities (`Paris, Lyon`) and French regions/zones (`IDF`, `Île-de-France`, `Bretagne`, `PACA`, `Auvergne-Rhône-Alpes`, `Occitanie`, `Nouvelle-Aquitaine`, `Pays de la Loire`, `Hauts-de-France`, `Grand Est`, `Normandie`, `Remote`) consistently across PostgreSQL and the shared Rust WASM engine.
+- **One-Time Domain Onboarding**: Focuses the initial search on a chosen domain, location, and target platforms before triggering live requests to avoid rate limiting.
+
 ## Architecture
 
 - **`crates/domain`**: Pure DDD domain core (`JobOffer`, `Platform`, `JobFilter`, `SalaryRange` invariants, `filter_and_rank_jobs`, `deduplicate_offers`, `compute_facets`, ports). Zero I/O dependencies; compiles natively and to `wasm32-unknown-unknown`.

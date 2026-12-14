@@ -52,6 +52,9 @@ async fn postgres_testcontainer_persists_filters_and_deduplicates() {
         url: "https://www.welcometothejungle.com/fr/jobs/qonto-rust".to_string(),
         published_at: now,
         scraped_at: now,
+        search_id: None,
+        search_criteria: None,
+        expires_at: None,
     };
     offer1.id = JobId::from_dedup_key(&offer1.dedup_key());
 
@@ -72,6 +75,7 @@ async fn postgres_testcontainer_persists_filters_and_deduplicates() {
     let run_repo = PgScrapeRunRepository::new(pool);
     let run = ScrapeRun {
         id: Uuid::new_v4(),
+        search_id: None,
         platform: Platform::WelcomeToTheJungle,
         status: ScrapeStatus::Success,
         jobs_found: 1,

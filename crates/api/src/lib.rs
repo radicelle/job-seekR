@@ -15,7 +15,9 @@ use jobseekr_domain::model::facets::{DomainMetadata, JobSearchResponse};
 use jobseekr_domain::model::filter::{JobFilter, SortBy};
 use jobseekr_domain::model::job::{ContractType, ExperienceLevel, JobId, JobOffer, RemotePolicy};
 use jobseekr_domain::model::platform::Platform;
-use jobseekr_domain::model::scrape::{PlatformStatus, ScrapeRun, ScrapeTriggerReport};
+use jobseekr_domain::model::scrape::{
+    PlatformStatus, ScrapeRun, ScrapeTriggerReport, SearchCriterion,
+};
 use serde::{Deserialize, Serialize};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
@@ -86,6 +88,7 @@ pub struct JobSearchQueryParams {
     /// Comma-separated skills
     pub skills: Option<String>,
     pub posted_within_days: Option<u16>,
+    pub search_id: Option<Uuid>,
     pub sort_by: Option<String>,
     pub page: Option<u32>,
     pub page_size: Option<u32>,
@@ -96,6 +99,9 @@ pub struct ScrapeRequest {
     pub platforms: Option<Vec<Platform>>,
     pub query: Option<String>,
     pub location: Option<String>,
+    #[serde(default)]
+    pub criteria: Option<Vec<SearchCriterion>>,
+    pub ttl_days: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -210,6 +216,7 @@ async fn list_jobs(
             .map(str::to_string)
             .collect(),
         posted_within_days: params.posted_within_days,
+        search_id: params.search_id,
         sort_by,
         page: params.page.unwrap_or(1),
         page_size: params.page_size.unwrap_or(24),
@@ -283,9 +290,41 @@ async fn trigger_scrape(
     State(state): State<AppState>,
     Json(req): Json<ScrapeRequest>,
 ) -> Result<Json<ScrapeTriggerReport>, AppError> {
+    let criteria = match req.criteria {
+        Some(list) if !list.is_empty() => list,
+        _ => {
+            let platforms = req.platforms.unwrap_or_default();
+            let loc_parts: Vec<String> = req
+                .location
+                .as_deref()
+                .unwrap_or("")
+                .split([',', ';', '|'])
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect();
+            if loc_parts.len() > 1 {
+                loc_parts
+                    .into_iter()
+                    .map(|loc| SearchCriterion {
+                        platforms: platforms.clone(),
+                        query: req.query.clone(),
+                        location: Some(loc),
+                    })
+                    .collect()
+            } else {
+                vec![SearchCriterion {
+                    platforms,
+                    query: req.query,
+                    location: req.location,
+                }]
+            }
+        }
+    };
+
     let report = state
         .scrape_platforms
-        .execute(req.platforms, req.query, req.location)
+        .execute_batch(criteria, req.ttl_days)
         .await?;
     Ok(Json(report))
 }

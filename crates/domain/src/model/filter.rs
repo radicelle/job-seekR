@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::errors::DomainError;
 use crate::model::job::{ContractType, ExperienceLevel, RemotePolicy};
@@ -36,6 +37,8 @@ pub struct JobFilter {
     pub location: Option<String>,
     pub skills: Vec<String>,
     pub posted_within_days: Option<u16>,
+    #[serde(default)]
+    pub search_id: Option<Uuid>,
     pub sort_by: SortBy,
     pub page: u32,
     pub page_size: u32,
@@ -54,6 +57,7 @@ impl Default for JobFilter {
             location: None,
             skills: Vec::new(),
             posted_within_days: None,
+            search_id: None,
             sort_by: SortBy::Relevance,
             page: 1,
             page_size: 24,

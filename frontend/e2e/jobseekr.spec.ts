@@ -268,13 +268,19 @@ test.describe("Dashboard", () => {
     await mockApiRoutes(page);
   });
 
-test("renders WASM DDD metadata, all 8 platforms, and job cards", async ({ page }) => {
+test("renders clean user-facing UI without dev jargon, all 8 platforms, and job cards", async ({ page }) => {
   await page.goto("/");
 
   await expect(page.getByRole("heading", { name: /job-seekR/i })).toBeVisible();
-  await expect(page.getByTestId("wasm-badge")).toContainText("WASM");
+  await expect(page.getByTestId("search-submit-btn")).toBeVisible();
 
-  // All 8 platforms from Rust WASM domain_metadata()
+  const chromeText =
+    (await page.locator("header").innerText()) +
+    "\n" +
+    (await page.locator("aside").innerText());
+  expect(chromeText).not.toMatch(/WASM|DDD|Scraper|Scraping|OpenAPI|pure-player|Filtres génériques/i);
+
+  // All 8 platforms
   for (const name of [
     "LinkedIn",
     "Welcome to the Jungle",
@@ -292,23 +298,124 @@ test("renders WASM DDD metadata, all 8 platforms, and job cards", async ({ page 
   await expect(page.getByText("Staff Rust Backend Engineer")).toBeVisible();
 });
 
-test("filters jobs in real time via Rust WASM DDD engine and resets cleanly", async ({ page }) => {
+test("filters jobs across every filter dimension (keyword, multi-city, zone, platform, contract, remote, experience, salary, sort, reset)", async ({
+  page,
+}) => {
   await page.goto("/");
   await expect(page.getByTestId("job-card")).toHaveCount(3);
 
-  // Keyword filter
+  // 1. Keyword filter
   await page.getByPlaceholder(/poste, compétence, entreprise/i).fill("WebAssembly");
   await expect(page.getByTestId("job-card")).toHaveCount(1);
   await expect(page.getByText("Architecte Rust & WebAssembly")).toBeVisible();
-
-  // Reset filters
   await page.getByRole("button", { name: /réinitialiser/i }).click();
   await expect(page.getByTestId("job-card")).toHaveCount(3);
 
-  // Contract type + min salary filter
+  // 2. Multi-city location filter ("Paris, Nantes") & single city ("Nantes")
+  const locInput = page.getByPlaceholder(/villes ou zones/i);
+  await locInput.fill("Paris, Nantes");
+  await expect(page.getByTestId("job-card")).toHaveCount(3);
+  await locInput.fill("Nantes");
+  await expect(page.getByTestId("job-card")).toHaveCount(1);
+  await expect(page.getByText("Doctolib")).toBeVisible();
+
+  // 3. French zone/region location filter ("IDF" matches Paris, excludes Nantes)
+  await locInput.fill("IDF");
+  await expect(page.getByTestId("job-card")).toHaveCount(2);
+  await page.getByRole("button", { name: /réinitialiser/i }).click();
+
+  // 4. Platform checkbox filter (single & multi-select)
+  const platformBox = page.getByTestId("platform-filters");
+  await platformBox.getByLabel("Free-Work").check();
+  await expect(page.getByTestId("job-card")).toHaveCount(1);
+  await expect(page.getByText("Ledger")).toBeVisible();
+  await platformBox.getByLabel("HelloWork").check();
+  await expect(page.getByTestId("job-card")).toHaveCount(2);
+  await page.getByRole("button", { name: /réinitialiser/i }).click();
+
+  // 5. Contract type checkbox filter
   await page.getByLabel("Freelance").check();
   await expect(page.getByTestId("job-card")).toHaveCount(1);
   await expect(page.getByText("Ledger")).toBeVisible();
+  await page.getByRole("button", { name: /réinitialiser/i }).click();
+
+  // 6. Remote policy checkbox filter
+  await page.getByLabel("Full Remote").check();
+  await expect(page.getByTestId("job-card")).toHaveCount(1);
+  await expect(page.getByText("Ledger")).toBeVisible();
+  await page.getByRole("button", { name: /réinitialiser/i }).click();
+
+  // 7. Experience level pill toggle
+  await page.getByRole("button", { name: "Confirmé", exact: true }).click();
+  await expect(page.getByTestId("job-card")).toHaveCount(1);
+  await expect(page.getByText("Doctolib")).toBeVisible();
+  await page.getByRole("button", { name: /réinitialiser/i }).click();
+
+  // 8. Minimum annual salary slider
+  await page.getByTestId("salary-slider").fill("105000");
+  await expect(page.getByTestId("job-card")).toHaveCount(1);
+  await expect(page.getByText("Ledger")).toBeVisible();
+  await page.getByRole("button", { name: /réinitialiser/i }).click();
+
+  // 9. Sort order (salary_desc puts Ledger 95k-120k first)
+  await page.getByLabel("Trier les offres").selectOption("salary_desc");
+  await expect(page.getByTestId("job-card").first()).toContainText("Ledger");
+});
+
+test("Rechercher button applies all active filters and triggers focused search", async ({
+  page,
+}) => {
+  let lastScrapeBody: Record<string, unknown> | null = null;
+  let lastSearchBody: Record<string, unknown> | null = null;
+
+  await page.route("**/api/v1/scrapes", async (route) => {
+    lastScrapeBody = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ total_found: 3, total_upserted: 3, runs: [] }),
+    });
+  });
+
+  await page.route("**/api/v1/jobs/search", async (route) => {
+    lastSearchBody = route.request().postDataJSON() as Record<string, unknown>;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        items: MOCK_JOBS,
+        total: MOCK_JOBS.length,
+        page: 1,
+        page_size: 24,
+        facets: {
+          platforms: [],
+          contract_types: [],
+          remote_policies: [],
+          experience_levels: [],
+          top_skills: [],
+        },
+        elapsed_ms: 1,
+      }),
+    });
+  });
+
+  await page.goto("/");
+  await page.getByPlaceholder(/poste, compétence, entreprise/i).fill("Rust");
+  await page.getByPlaceholder(/villes ou zones/i).fill("Paris, Nantes");
+  await page.getByLabel("Freelance").check();
+
+  await page.getByTestId("search-submit-btn").click();
+  await expect(page.getByTestId("scrape-toast")).toContainText("3 offres");
+
+  expect(lastScrapeBody).toMatchObject({
+    query: "Rust",
+    location: "Paris",
+  });
+  expect(lastSearchBody).toMatchObject({
+    query: "Rust",
+    location: "Paris, Nantes",
+    contract_types: ["freelance"],
+  });
 });
 
 test("opens job detail drawer with salary, skills, and apply link", async ({ page }) => {
@@ -325,10 +432,10 @@ test("opens job detail drawer with salary, skills, and apply link", async ({ pag
   );
 });
 
-test("triggers scrape across French platforms and displays result toast", async ({ page }) => {
+test("triggers refresh offers button and displays result toast", async ({ page }) => {
   await page.goto("/");
 
-  await page.getByRole("button", { name: /scraper toutes les plateformes/i }).click();
+  await page.getByTestId("refresh-offers-btn").click();
   await expect(page.getByTestId("scrape-toast")).toContainText("3 offres");
 });
 

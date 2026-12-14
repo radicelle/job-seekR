@@ -1,8 +1,6 @@
-import { Cpu, FileCode2, RefreshCw, Sparkles } from "lucide-react";
+import { RefreshCw, Sparkles } from "lucide-react";
 
 interface HeaderProps {
-  wasmReady: boolean;
-  elapsedMs: number;
   scraping: boolean;
   onTriggerScrape: () => void;
   activeDomainLabel?: string | null;
@@ -10,8 +8,6 @@ interface HeaderProps {
 }
 
 export function Header({
-  wasmReady,
-  elapsedMs,
   scraping,
   onTriggerScrape,
   activeDomainLabel,
@@ -29,7 +25,7 @@ export function Header({
               job-seekR
             </h1>
             <p className="text-xs text-slate-500">
-              Agrégateur pure-player France • Rust DDD
+              Agrégateur d&apos;offres d&apos;emploi
             </p>
           </div>
         </div>
@@ -54,26 +50,9 @@ export function Header({
             </div>
           )}
 
-          <span
-            data-testid="wasm-badge"
-            className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-700"
-          >
-            <Cpu className="h-3.5 w-3.5" />
-            {wasmReady ? `WASM DDD • ${elapsedMs}ms` : "WASM chargement..."}
-          </span>
-
-          <a
-            href="/docs"
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-          >
-            <FileCode2 className="h-3.5 w-3.5 text-indigo-600" />
-            OpenAPI 3.1
-          </a>
-
           <button
             type="button"
+            data-testid="refresh-offers-btn"
             onClick={onTriggerScrape}
             disabled={scraping}
             className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
@@ -81,7 +60,7 @@ export function Header({
             <RefreshCw
               className={`h-3.5 w-3.5 ${scraping ? "animate-spin" : ""}`}
             />
-            {scraping ? "Scraping..." : "Scraper toutes les plateformes"}
+            {scraping ? "Actualisation..." : "Actualiser les offres"}
           </button>
         </div>
       </div>

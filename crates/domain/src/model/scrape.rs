@@ -4,6 +4,29 @@ use uuid::Uuid;
 
 use crate::model::platform::Platform;
 
+/// Default Time-To-Live (in days) for scraped job offers and search sessions.
+pub const DEFAULT_JOB_TTL_DAYS: i64 = 14;
+
+/// A single search criterion executed during a scrape session.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SearchCriterion {
+    #[serde(default)]
+    pub platforms: Vec<Platform>,
+    pub query: Option<String>,
+    pub location: Option<String>,
+}
+
+/// Persisted search session grouping parallel multi-criteria scrapes with a 2-week TTL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SearchSession {
+    pub id: Uuid,
+    pub criteria: Vec<SearchCriterion>,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
 /// Outcome of a scrape attempt on a single French platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -21,6 +44,8 @@ pub enum ScrapeStatus {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ScrapeRun {
     pub id: Uuid,
+    #[serde(default)]
+    pub search_id: Option<Uuid>,
     pub platform: Platform,
     pub status: ScrapeStatus,
     pub jobs_found: u32,
@@ -35,6 +60,12 @@ pub struct ScrapeRun {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ScrapeTriggerReport {
+    #[serde(default)]
+    pub search_id: Option<Uuid>,
+    #[serde(default)]
+    pub expires_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub purged_expired: u32,
     pub total_found: u32,
     pub total_upserted: u32,
     pub runs: Vec<ScrapeRun>,

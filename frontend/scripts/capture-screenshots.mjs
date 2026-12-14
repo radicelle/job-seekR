@@ -249,9 +249,6 @@ async function main() {
   });
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector('[data-testid="job-card"]');
-  await page.waitForFunction(() =>
-    document.querySelector('[data-testid="wasm-badge"]')?.textContent?.includes("WASM DDD")
-  );
 
   await addAnnotations(page, [
     {
@@ -264,11 +261,11 @@ async function main() {
     },
     {
       num: 2,
-      selector: '[data-testid="wasm-badge"]',
-      label: "Sub-millisecond Rust WASM DDD filtering",
+      selector: '[data-testid="search-submit-btn"]',
+      label: "Multi-city / zone search & instant client-side filtering",
       pos: "bottom",
-      gap: 10,
-      offsetX: 30,
+      gap: 12,
+      offsetX: -120,
     },
     {
       num: 3,

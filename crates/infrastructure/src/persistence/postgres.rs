@@ -10,8 +10,11 @@ use jobseekr_domain::model::job::{
     Company, ContractType, ExperienceLevel, JobId, JobOffer, Location, RemotePolicy, SalaryRange,
 };
 use jobseekr_domain::model::platform::Platform;
-use jobseekr_domain::model::scrape::{PlatformStatus, ScrapeRun, ScrapeStatus};
+use jobseekr_domain::model::scrape::{
+    DEFAULT_JOB_TTL_DAYS, PlatformStatus, ScrapeRun, ScrapeStatus, SearchCriterion, SearchSession,
+};
 use jobseekr_domain::ports::{JobRepository, ScrapeRunRepository};
+use jobseekr_domain::services::filtering::expand_location_terms;
 use jobseekr_domain::services::facets::compute_facets;
 use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 use uuid::Uuid;
@@ -38,7 +41,41 @@ impl PgJobRepository {
     }
 }
 
+fn push_location_clauses(qb: &mut QueryBuilder<'_, Postgres>, loc: &str) {
+    let criteria = expand_location_terms(loc);
+    if criteria.terms.is_empty() && !criteria.include_remote {
+        return;
+    }
+    qb.push(" AND (");
+    let mut first = true;
+    if criteria.include_remote {
+        qb.push("remote_policy = 'full_remote'");
+        first = false;
+    }
+    for term in criteria.terms {
+        if !first {
+            qb.push(" OR ");
+        }
+        first = false;
+        let pattern = format!("%{term}%");
+        qb.push("(city ILIKE ");
+        qb.push_bind(pattern.clone());
+        qb.push(" OR COALESCE(department, '') ILIKE ");
+        qb.push_bind(pattern.clone());
+        qb.push(" OR COALESCE(region, '') ILIKE ");
+        qb.push_bind(pattern);
+        qb.push(")");
+    }
+    qb.push(")");
+}
+
 fn push_filter_clauses(qb: &mut QueryBuilder<'_, Postgres>, filter: &JobFilter) {
+    qb.push(" AND expires_at >= NOW()");
+
+    if let Some(sid) = filter.search_id {
+        qb.push(" AND search_id = ");
+        qb.push_bind(sid);
+    }
     if !filter.platforms.is_empty() {
         let slugs: Vec<String> = filter
             .platforms
@@ -101,14 +138,7 @@ fn push_filter_clauses(qb: &mut QueryBuilder<'_, Postgres>, filter: &JobFilter) 
     }
 
     if let Some(loc) = filter.location.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        let pattern = format!("%{loc}%");
-        qb.push(" AND (city ILIKE ");
-        qb.push_bind(pattern.clone());
-        qb.push(" OR COALESCE(department, '') ILIKE ");
-        qb.push_bind(pattern.clone());
-        qb.push(" OR COALESCE(region, '') ILIKE ");
-        qb.push_bind(pattern);
-        qb.push(")");
+        push_location_clauses(qb, loc);
     }
 
     for skill in &filter.skills {
@@ -149,6 +179,11 @@ fn row_to_offer(row: &sqlx::postgres::PgRow) -> Result<JobOffer, DomainError> {
         (min, max) => SalaryRange::new(min.map(|v| v.max(0) as u32), max.map(|v| v.max(0) as u32)).ok(),
     };
 
+    let search_criteria: Option<SearchCriterion> = row
+        .try_get::<Option<serde_json::Value>, _>("search_criteria")
+        .map_err(repo_err)?
+        .and_then(|v| serde_json::from_value(v).ok());
+
     Ok(JobOffer {
         id: JobId(row.try_get("id").map_err(repo_err)?),
         platform: Platform::from_str(&platform_str)?,
@@ -175,6 +210,9 @@ fn row_to_offer(row: &sqlx::postgres::PgRow) -> Result<JobOffer, DomainError> {
         url: row.try_get("url").map_err(repo_err)?,
         published_at: row.try_get("published_at").map_err(repo_err)?,
         scraped_at: row.try_get("scraped_at").map_err(repo_err)?,
+        search_id: row.try_get("search_id").map_err(repo_err)?,
+        search_criteria,
+        expires_at: row.try_get("expires_at").map_err(repo_err)?,
     })
 }
 
@@ -194,6 +232,14 @@ impl JobRepository for PgJobRepository {
             let sal_min = offer.salary.and_then(|s| s.min_eur).map(|v| v as i32);
             let sal_max = offer.salary.and_then(|s| s.max_eur).map(|v| v as i32);
 
+            let criteria_json: Option<serde_json::Value> = offer
+                .search_criteria
+                .as_ref()
+                .and_then(|c| serde_json::to_value(c).ok());
+            let expires_at = offer
+                .expires_at
+                .unwrap_or_else(|| offer.scraped_at + Duration::days(DEFAULT_JOB_TTL_DAYS));
+
             sqlx::query(
                 r#"
                 INSERT INTO job_offers (
@@ -201,13 +247,15 @@ impl JobRepository for PgJobRepository {
                     company_name, company_logo_url, company_website, company_industry,
                     description, city, department, region, country,
                     contract_type, remote_policy, experience_level,
-                    salary_min_eur, salary_max_eur, skills, url, published_at, scraped_at
+                    salary_min_eur, salary_max_eur, skills, url, published_at, scraped_at,
+                    search_id, search_criteria, expires_at
                 ) VALUES (
                     $1, $2, $3, $4, $5,
                     $6, $7, $8, $9,
                     $10, $11, $12, $13, $14,
                     $15, $16, $17,
-                    $18, $19, $20, $21, $22, $23
+                    $18, $19, $20, $21, $22, $23,
+                    $24, $25, $26
                 )
                 ON CONFLICT (dedup_key) DO UPDATE SET
                     description = CASE WHEN length(EXCLUDED.description) > length(job_offers.description)
@@ -215,7 +263,10 @@ impl JobRepository for PgJobRepository {
                     salary_min_eur = COALESCE(job_offers.salary_min_eur, EXCLUDED.salary_min_eur),
                     salary_max_eur = COALESCE(job_offers.salary_max_eur, EXCLUDED.salary_max_eur),
                     skills = (SELECT ARRAY(SELECT DISTINCT unnest(job_offers.skills || EXCLUDED.skills))),
-                    scraped_at = GREATEST(job_offers.scraped_at, EXCLUDED.scraped_at)
+                    scraped_at = GREATEST(job_offers.scraped_at, EXCLUDED.scraped_at),
+                    search_id = COALESCE(EXCLUDED.search_id, job_offers.search_id),
+                    search_criteria = COALESCE(EXCLUDED.search_criteria, job_offers.search_criteria),
+                    expires_at = GREATEST(job_offers.expires_at, EXCLUDED.expires_at)
                 "#,
             )
             .bind(offer.id.0)
@@ -241,6 +292,9 @@ impl JobRepository for PgJobRepository {
             .bind(&offer.url)
             .bind(offer.published_at)
             .bind(offer.scraped_at)
+            .bind(offer.search_id)
+            .bind(criteria_json)
+            .bind(expires_at)
             .execute(&self.pool)
             .await
             .map_err(repo_err)?;
@@ -315,6 +369,43 @@ impl JobRepository for PgJobRepository {
         }
         Ok(out)
     }
+
+    async fn record_search_session(&self, session: &SearchSession) -> Result<(), DomainError> {
+        let criteria_json = serde_json::to_value(&session.criteria).map_err(|e| {
+            DomainError::Repository {
+                message: format!("serialize criteria failed: {e}"),
+            }
+        })?;
+        sqlx::query(
+            r#"
+            INSERT INTO search_sessions (id, criteria, created_at, expires_at)
+            VALUES ($1, $2, $3, $4)
+            "#,
+        )
+        .bind(session.id)
+        .bind(criteria_json)
+        .bind(session.created_at)
+        .bind(session.expires_at)
+        .execute(&self.pool)
+        .await
+        .map_err(repo_err)?;
+        Ok(())
+    }
+
+    async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u32, DomainError> {
+        let deleted_jobs = sqlx::query("DELETE FROM job_offers WHERE expires_at < $1")
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(repo_err)?
+            .rows_affected();
+        sqlx::query("DELETE FROM search_sessions WHERE expires_at < $1")
+            .bind(now)
+            .execute(&self.pool)
+            .await
+            .map_err(repo_err)?;
+        Ok(u32::try_from(deleted_jobs).unwrap_or(u32::MAX))
+    }
 }
 
 /// Postgres-backed `ScrapeRunRepository`.
@@ -355,12 +446,13 @@ impl ScrapeRunRepository for PgScrapeRunRepository {
         sqlx::query(
             r#"
             INSERT INTO scrape_runs (
-                id, platform, status, jobs_found, jobs_upserted,
+                id, search_id, platform, status, jobs_found, jobs_upserted,
                 duration_ms, error_message, started_at, finished_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             "#,
         )
         .bind(run.id)
+        .bind(run.search_id)
         .bind(run.platform.slug())
         .bind(status_slug(run.status))
         .bind(run.jobs_found as i32)
@@ -396,6 +488,7 @@ impl ScrapeRunRepository for PgScrapeRunRepository {
 
             runs.push(ScrapeRun {
                 id,
+                search_id: row.try_get("search_id").map_err(repo_err)?,
                 platform: Platform::from_str(&platform_str)?,
                 status: parse_status(&status_str),
                 jobs_found: jobs_found.max(0) as u32,

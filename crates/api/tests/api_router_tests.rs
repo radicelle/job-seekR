@@ -121,3 +121,31 @@ async fn invalid_filter_returns_400_bad_request() {
 
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn parallel_criteria_scrape_attaches_search_id_and_ttl() {
+    let app = test_app();
+
+    let scrape_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/scrapes")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"criteria":[{"query":"rust","location":"Paris"},{"query":"python","location":"Lyon"}],"ttl_days":14}"#,
+                ))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+
+    assert_eq!(scrape_resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(scrape_resp.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let report: Value = serde_json::from_slice(&body).expect("json");
+    assert!(report["search_id"].as_str().is_some());
+    assert!(report["expires_at"].as_str().is_some());
+}

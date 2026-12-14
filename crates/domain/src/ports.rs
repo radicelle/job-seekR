@@ -1,11 +1,12 @@
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 
 use crate::errors::DomainError;
 use crate::model::facets::JobSearchResponse;
 use crate::model::filter::JobFilter;
 use crate::model::job::{JobId, JobOffer};
 use crate::model::platform::Platform;
-use crate::model::scrape::{PlatformStatus, ScrapeRun, ScrapeStatus};
+use crate::model::scrape::{PlatformStatus, ScrapeRun, ScrapeStatus, SearchSession};
 
 /// Output returned by a single platform scraper execution.
 #[derive(Debug, Clone)]
@@ -23,6 +24,8 @@ pub trait JobRepository: Send + Sync {
     async fn search(&self, filter: &JobFilter) -> Result<JobSearchResponse, DomainError>;
     async fn get_by_id(&self, id: JobId) -> Result<Option<JobOffer>, DomainError>;
     async fn count_by_platform(&self) -> Result<Vec<(Platform, u64)>, DomainError>;
+    async fn record_search_session(&self, session: &SearchSession) -> Result<(), DomainError>;
+    async fn purge_expired(&self, now: DateTime<Utc>) -> Result<u32, DomainError>;
 }
 
 /// Port for persisting and querying `ScrapeRun` audit logs.
