@@ -21,6 +21,12 @@ use sqlx::postgres::PgPoolOptions;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
+type RepoTriple = (
+    Arc<dyn JobRepository>,
+    Arc<dyn ScrapeRunRepository>,
+    Arc<dyn CredentialsRepository>,
+);
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
@@ -31,68 +37,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let args: Vec<String> = std::env::args().collect();
     if args.len() >= 3 && args[1] == "--export-openapi" {
-        let out_path = &args[2];
-        let mem_jobs = Arc::new(InMemoryJobRepository::new());
-        let mem_runs = Arc::new(InMemoryScrapeRunRepository::new());
-        let mem_creds = Arc::new(InMemoryCredentialsRepository::new());
-        let state = build_app_state(mem_jobs, mem_runs, mem_creds);
-        let (_, api) = build_router(state);
-        let json = serde_json::to_string_pretty(&api)?;
-        std::fs::write(out_path, json)?;
-        info!(path = %out_path, "Exported OpenAPI 3.1 specification");
-        return Ok(());
+        return export_openapi(&args[2]);
     }
 
-    let (job_repo, run_repo, creds_repo): (
-        Arc<dyn JobRepository>,
-        Arc<dyn ScrapeRunRepository>,
-        Arc<dyn CredentialsRepository>,
-    ) = if let Ok(database_url) = std::env::var("DATABASE_URL") {
-        let pool = PgPoolOptions::new()
-            .max_connections(16)
-            .acquire_timeout(Duration::from_secs(5))
-            .connect(&database_url)
-            .await?;
-        let pg_jobs = PgJobRepository::new(pool.clone());
-        pg_jobs.run_migrations().await?;
-        info!("Connected to PostgreSQL and applied migrations");
-        let vault = CredentialVault::from_env();
-        (
-            Arc::new(pg_jobs),
-            Arc::new(PgScrapeRunRepository::new(pool.clone())),
-            Arc::new(PgCredentialsRepository::new(pool, vault)),
-        )
-    } else {
-        warn!("DATABASE_URL not set; running with in-memory repositories");
-        (
-            Arc::new(InMemoryJobRepository::new()),
-            Arc::new(InMemoryScrapeRunRepository::new()),
-            Arc::new(InMemoryCredentialsRepository::new()),
-        )
-    };
-
+    let (job_repo, run_repo, creds_repo) = init_repositories().await?;
     let state = build_app_state(job_repo, run_repo, creds_repo);
 
     if std::env::var("SEED_DEMO_ON_START").as_deref() == Ok("1") {
         let count = state.seed_demo.execute().await?;
         info!(count, "Seeded demo French job offers");
     }
-
-    if let Ok(secs_str) = std::env::var("SCRAPE_INTERVAL_SECS")
-        && let Ok(secs) = secs_str.parse::<u64>()
-        && secs > 0
-    {
-        let scraper_uc = state.scrape_platforms.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_secs(secs));
-            loop {
-                interval.tick().await;
-                if let Err(err) = scraper_uc.execute(None, None, None).await {
-                    warn!(%err, "scheduled scrape cycle failed");
-                }
-            }
-        });
-    }
+    spawn_scheduled_scrape(&state);
 
     let (app, _) = build_router(state);
     let port: u16 = std::env::var("PORT")
@@ -106,8 +61,66 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
-
     Ok(())
+}
+
+fn export_openapi(out_path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let state = build_app_state(
+        Arc::new(InMemoryJobRepository::new()),
+        Arc::new(InMemoryScrapeRunRepository::new()),
+        Arc::new(InMemoryCredentialsRepository::new()),
+    );
+    let (_, api) = build_router(state);
+    std::fs::write(out_path, serde_json::to_string_pretty(&api)?)?;
+    info!(path = %out_path, "Exported OpenAPI 3.1 specification");
+    Ok(())
+}
+
+async fn init_repositories() -> Result<RepoTriple, Box<dyn std::error::Error>> {
+    let Ok(database_url) = std::env::var("DATABASE_URL") else {
+        warn!("DATABASE_URL not set; running with in-memory repositories");
+        return Ok((
+            Arc::new(InMemoryJobRepository::new()),
+            Arc::new(InMemoryScrapeRunRepository::new()),
+            Arc::new(InMemoryCredentialsRepository::new()),
+        ));
+    };
+    let pool = PgPoolOptions::new()
+        .max_connections(16)
+        .acquire_timeout(Duration::from_secs(5))
+        .connect(&database_url)
+        .await?;
+    let pg_jobs = PgJobRepository::new(pool.clone());
+    pg_jobs.run_migrations().await?;
+    info!("Connected to PostgreSQL and applied migrations");
+    let vault = CredentialVault::from_env();
+    Ok((
+        Arc::new(pg_jobs),
+        Arc::new(PgScrapeRunRepository::new(pool.clone())),
+        Arc::new(PgCredentialsRepository::new(pool, vault)),
+    ))
+}
+
+fn spawn_scheduled_scrape(state: &AppState) {
+    let Ok(secs_str) = std::env::var("SCRAPE_INTERVAL_SECS") else {
+        return;
+    };
+    let Ok(secs) = secs_str.parse::<u64>() else {
+        return;
+    };
+    if secs == 0 {
+        return;
+    }
+    let scraper_uc = state.scrape_platforms.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(secs));
+        loop {
+            interval.tick().await;
+            if let Err(err) = scraper_uc.execute(None, None, None).await {
+                warn!(%err, "scheduled scrape cycle failed");
+            }
+        }
+    });
 }
 
 fn build_app_state(

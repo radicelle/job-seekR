@@ -14,5 +14,3 @@ pub use remote_apis::{
     extract_remotive_json_offers,
 };
 pub use schema_org::extract_jobs_from_html;
-
-pub(crate) use common::{extract_skills, parse_date_loose, resolve_url, strip_html_tags};
