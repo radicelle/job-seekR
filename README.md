@@ -2,8 +2,9 @@
 
 High-performance, modern French pure-player job aggregator built with **Rust (Edition 2024, DDD / Hexagonal Architecture)**, **WebAssembly** shared domain logic, **PostgreSQL**, **Code-First OpenAPI 3.1 (`utoipa`)**, **Criterion** benchmarks, **Testcontainers**, and a **React + TypeScript + Tailwind** frontend tested with **Playwright (TDD)**.
 
-## Supported French Pure-Player Platforms
+## Supported Platforms
 
+- **LinkedIn** (`linkedin`)
 - **Welcome to the Jungle** (`welcome_to_the_jungle`)
 - **HelloWork** (`hello_work`)
 - **APEC** (`apec`)
@@ -11,6 +12,19 @@ High-performance, modern French pure-player job aggregator built with **Rust (Ed
 - **France Travail** (`france_travail`)
 - **Cadremploi** (`cadremploi`)
 - **Meteojob** (`meteojob`)
+
+## Screenshots
+
+### 1. One-Time Domain Onboarding
+![One-Time Domain Onboarding](docs/screenshots/01-welcome-onboarding.png)
+
+### 2. Dashboard & Sub-Millisecond Rust WASM DDD Filtering
+![Dashboard with Rust WASM DDD Filtering](docs/screenshots/02-dashboard-wasm-filters.png)
+
+### 3. Job Detail Drawer
+![Job Detail Drawer](docs/screenshots/03-job-detail-drawer.png)
+
+> Regenerate annotated screenshots against a running stack (`http://localhost:3000`) via `cd frontend && node scripts/capture-screenshots.mjs`.
 
 ## Architecture
 
