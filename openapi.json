@@ -1,0 +1,1164 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "job-seekR API",
+    "description": "High-performance French pure-player job aggregator API (Rust DDD + PostgreSQL + WebAssembly)",
+    "license": {
+      "name": "MIT"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/demo/seed": {
+      "post": {
+        "tags": [
+          "Platforms"
+        ],
+        "summary": "Seed curated French demo job offers (useful for offline exploration)",
+        "operationId": "seed_demo",
+        "responses": {
+          "200": {
+            "description": "Demo jobs seeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeedResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/domain/metadata": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Expose static DDD domain metadata (platforms, contracts, remote policies, experience levels)",
+        "operationId": "domain_metadata",
+        "responses": {
+          "200": {
+            "description": "Domain metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DomainMetadata"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Service health check",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Service is healthy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Search jobs via query parameters",
+        "operationId": "list_jobs",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "platforms",
+            "in": "query",
+            "description": "Comma-separated platform slugs (e.g. `welcome_to_the_jungle,free_work`)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "contract_types",
+            "in": "query",
+            "description": "Comma-separated contract types (`cdi,cdd,freelance,internship,apprenticeship`)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "remote_policies",
+            "in": "query",
+            "description": "Comma-separated remote policies (`full_remote,hybrid,on_site`)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "experience_levels",
+            "in": "query",
+            "description": "Comma-separated experience levels (`junior,mid,senior,lead,executive`)",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "min_salary_eur",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "max_salary_eur",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "skills",
+            "in": "query",
+            "description": "Comma-separated skills",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "posted_within_days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated matching job offers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/search": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Search jobs via structured JSON `JobFilter`",
+        "operationId": "search_jobs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobFilter"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Paginated matching job offers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobSearchResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Get a single job offer by UUID",
+        "operationId": "get_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "JobOffer UUID",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Job offer details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOffer"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Job offer not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platforms": {
+      "get": {
+        "tags": [
+          "Platforms"
+        ],
+        "summary": "List all French pure-player platforms with live counts and latest scrape status",
+        "operationId": "list_platforms",
+        "responses": {
+          "200": {
+            "description": "Platform statuses",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlatformStatus"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scrapes": {
+      "get": {
+        "tags": [
+          "Platforms"
+        ],
+        "summary": "List recent scrape audit runs",
+        "operationId": "list_scrapes",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent scrape runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ScrapeRun"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Platforms"
+        ],
+        "summary": "Trigger scraping across selected or all French pure-player platforms",
+        "operationId": "trigger_scrape",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScrapeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Scrape execution report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScrapeTriggerReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiErrorResponse": {
+        "type": "object",
+        "required": [
+          "error",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "Company": {
+        "type": "object",
+        "description": "Hiring company details.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "industry": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "website": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ContractType": {
+        "type": "string",
+        "description": "French employment contract categories.",
+        "enum": [
+          "cdi",
+          "cdd",
+          "freelance",
+          "internship",
+          "apprenticeship"
+        ]
+      },
+      "DomainMetadata": {
+        "type": "object",
+        "description": "Static domain metadata exposed to the frontend via `OpenAPI` & WASM.",
+        "required": [
+          "platforms",
+          "contract_types",
+          "remote_policies",
+          "experience_levels"
+        ],
+        "properties": {
+          "contract_types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContractType"
+            }
+          },
+          "experience_levels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExperienceLevel"
+            }
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlatformInfo"
+            }
+          },
+          "remote_policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemotePolicy"
+            }
+          }
+        }
+      },
+      "ExperienceLevel": {
+        "type": "string",
+        "description": "Seniority / experience level.",
+        "enum": [
+          "junior",
+          "mid",
+          "senior",
+          "lead",
+          "executive",
+          "unspecified"
+        ]
+      },
+      "FacetBucket": {
+        "type": "object",
+        "description": "Count bucket for a facet value.",
+        "required": [
+          "key",
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "version",
+          "platforms_supported"
+        ],
+        "properties": {
+          "platforms_supported": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        }
+      },
+      "JobFilter": {
+        "type": "object",
+        "description": "Generic multi-facet job filter shared between Postgres, Rust backend, and WASM frontend.",
+        "properties": {
+          "contract_types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContractType"
+            },
+            "default": []
+          },
+          "experience_levels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExperienceLevel"
+            },
+            "default": []
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "max_salary_eur": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "min_salary_eur": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "default": 1,
+            "minimum": 0
+          },
+          "page_size": {
+            "type": "integer",
+            "format": "int32",
+            "default": 24,
+            "minimum": 0
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Platform"
+            },
+            "default": []
+          },
+          "posted_within_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "default": null,
+            "minimum": 0
+          },
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "remote_policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemotePolicy"
+            },
+            "default": []
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "sort_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SortBy"
+              }
+            ],
+            "default": "relevance"
+          }
+        }
+      },
+      "JobId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "Strongly-typed identifier for a `JobOffer`."
+      },
+      "JobOffer": {
+        "type": "object",
+        "description": "Core aggregate root representing a normalized job offer from a French pure-player platform.",
+        "required": [
+          "id",
+          "platform",
+          "external_id",
+          "title",
+          "company",
+          "description",
+          "location",
+          "contract_type",
+          "remote_policy",
+          "experience_level",
+          "skills",
+          "url",
+          "published_at",
+          "scraped_at"
+        ],
+        "properties": {
+          "company": {
+            "$ref": "#/components/schemas/Company"
+          },
+          "contract_type": {
+            "$ref": "#/components/schemas/ContractType"
+          },
+          "description": {
+            "type": "string"
+          },
+          "experience_level": {
+            "$ref": "#/components/schemas/ExperienceLevel"
+          },
+          "external_id": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/JobId"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Location"
+          },
+          "platform": {
+            "$ref": "#/components/schemas/Platform"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "remote_policy": {
+            "$ref": "#/components/schemas/RemotePolicy"
+          },
+          "salary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SalaryRange"
+              }
+            ]
+          },
+          "scraped_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "JobSearchResponse": {
+        "type": "object",
+        "description": "Paginated search response returned by both the API and the WASM DDD engine.",
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size",
+          "facets",
+          "elapsed_ms"
+        ],
+        "properties": {
+          "elapsed_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "facets": {
+            "$ref": "#/components/schemas/SearchFacets"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobOffer"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "page_size": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "Location": {
+        "type": "object",
+        "description": "Geographic location in France.",
+        "required": [
+          "city",
+          "country"
+        ],
+        "properties": {
+          "city": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Platform": {
+        "type": "string",
+        "description": "French pure-player job platforms supported by job-seekR.",
+        "enum": [
+          "welcome_to_the_jungle",
+          "hello_work",
+          "apec",
+          "free_work",
+          "france_travail",
+          "cadremploi",
+          "meteojob"
+        ]
+      },
+      "PlatformInfo": {
+        "type": "object",
+        "description": "Rich metadata for a French pure-player job platform.",
+        "required": [
+          "id",
+          "slug",
+          "display_name",
+          "base_url",
+          "focus_area"
+        ],
+        "properties": {
+          "base_url": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "focus_area": {
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Platform"
+          },
+          "slug": {
+            "type": "string"
+          }
+        }
+      },
+      "PlatformStatus": {
+        "type": "object",
+        "description": "Platform status view combining static metadata with live DB counts & last scrape.",
+        "required": [
+          "platform",
+          "display_name",
+          "base_url",
+          "focus_area",
+          "job_count"
+        ],
+        "properties": {
+          "base_url": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "focus_area": {
+            "type": "string"
+          },
+          "job_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "last_scraped_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_status": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ScrapeStatus"
+              }
+            ]
+          },
+          "platform": {
+            "$ref": "#/components/schemas/Platform"
+          }
+        }
+      },
+      "RemotePolicy": {
+        "type": "string",
+        "description": "Remote work policy.",
+        "enum": [
+          "full_remote",
+          "hybrid",
+          "on_site",
+          "unspecified"
+        ]
+      },
+      "SalaryRange": {
+        "type": "object",
+        "description": "Annual gross salary range in EUR. Enforces `min_eur <= max_eur` when both are present.",
+        "properties": {
+          "max_eur": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "min_eur": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ScrapeRequest": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platforms": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/Platform"
+            }
+          },
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ScrapeRun": {
+        "type": "object",
+        "description": "Persisted audit record of a platform scrape execution.",
+        "required": [
+          "id",
+          "platform",
+          "status",
+          "jobs_found",
+          "jobs_upserted",
+          "duration_ms",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "error_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "jobs_found": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "jobs_upserted": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "platform": {
+            "$ref": "#/components/schemas/Platform"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ScrapeStatus"
+          }
+        }
+      },
+      "ScrapeStatus": {
+        "type": "string",
+        "description": "Outcome of a scrape attempt on a single French platform.",
+        "enum": [
+          "success",
+          "partial",
+          "blocked",
+          "rate_limited",
+          "failed"
+        ]
+      },
+      "ScrapeTriggerReport": {
+        "type": "object",
+        "description": "Summary report returned after triggering a scrape across one or more platforms.",
+        "required": [
+          "total_found",
+          "total_upserted",
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScrapeRun"
+            }
+          },
+          "total_found": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "total_upserted": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "SearchFacets": {
+        "type": "object",
+        "description": "Aggregated facets computed across matching job offers.",
+        "required": [
+          "platforms",
+          "contract_types",
+          "remote_policies",
+          "experience_levels",
+          "top_skills"
+        ],
+        "properties": {
+          "contract_types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetBucket"
+            }
+          },
+          "experience_levels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetBucket"
+            }
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetBucket"
+            }
+          },
+          "remote_policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetBucket"
+            }
+          },
+          "top_skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetBucket"
+            }
+          }
+        }
+      },
+      "SeedResponse": {
+        "type": "object",
+        "required": [
+          "upserted"
+        ],
+        "properties": {
+          "upserted": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "SortBy": {
+        "type": "string",
+        "description": "Sort order for job search results.",
+        "enum": [
+          "relevance",
+          "newest",
+          "salary_desc"
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Health",
+      "description": "Service readiness and domain metadata"
+    },
+    {
+      "name": "Jobs",
+      "description": "Search and inspect normalized French job offers"
+    },
+    {
+      "name": "Platforms",
+      "description": "French pure-player job boards & scraping orchestration"
+    }
+  ]
+}

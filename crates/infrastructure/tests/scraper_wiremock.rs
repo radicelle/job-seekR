@@ -1,0 +1,308 @@
+use jobseekr_domain::model::job::{ContractType, ExperienceLevel, RemotePolicy};
+use jobseekr_domain::model::platform::Platform;
+use jobseekr_domain::model::scrape::ScrapeStatus;
+use jobseekr_domain::ports::JobScraper;
+use jobseekr_infrastructure::scrapers::http_client::HttpScraperClient;
+use jobseekr_infrastructure::scrapers::platforms::{
+    apec, cadremploi, france_travail, freework, hellowork, linkedin, meteojob,
+    welcome_to_the_jungle,
+};
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn json_ld_fixture(title: &str, company: &str, city: &str, contract: &str, remote: &str) -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="fr"><head>
+<script type="application/ld+json">
+{{
+  "@context": "https://schema.org",
+  "@type": "JobPosting",
+  "title": "{title}",
+  "description": "<p>Poste {title} avec Rust, PostgreSQL et React.</p>",
+  "datePosted": "2026-12-10",
+  "employmentType": "{contract}",
+  "jobLocationType": "{remote}",
+  "hiringOrganization": {{ "name": "{company}" }},
+  "jobLocation": {{ "address": {{ "addressLocality": "{city}", "postalCode": "75009" }} }},
+  "baseSalary": {{ "value": {{ "minValue": 65000, "maxValue": 85000, "unitText": "YEAR" }} }},
+  "url": "/offres/123"
+}}
+</script>
+</head><body></body></html>"#
+    )
+}
+
+type ScraperFactory = Box<dyn FnOnce(String) -> Box<dyn JobScraper>>;
+
+#[tokio::test]
+async fn all_eight_platform_scrapers_extract_offers() {
+    let http = HttpScraperClient::new();
+    let cases: Vec<(Platform, ScraperFactory)> = vec![
+        (
+            Platform::LinkedIn,
+            Box::new({
+                let h = http.clone();
+                move |u| Box::new(linkedin(u, h))
+            }),
+        ),
+        (
+            Platform::WelcomeToTheJungle,
+            Box::new({
+                let h = http.clone();
+                move |u| Box::new(welcome_to_the_jungle(u, h))
+            }),
+        ),
+        (
+            Platform::HelloWork,
+            Box::new({
+                let h = http.clone();
+                move |u| Box::new(hellowork(u, h))
+            }),
+        ),
+        (
+            Platform::Apec,
+            Box::new({
+                let h = http.clone();
+                move |u| Box::new(apec(u, h))
+            }),
+        ),
+        (
+            Platform::FreeWork,
+            Box::new({
+                let h = http.clone();
+                move |u| Box::new(freework(u, h))
+            }),
+        ),
+        (
+            Platform::FranceTravail,
+            Box::new({
+                let h = http.clone();
+                move |u| Box::new(france_travail(u, h))
+            }),
+        ),
+        (
+            Platform::Cadremploi,
+            Box::new({
+                let h = http.clone();
+                move |u| Box::new(cadremploi(u, h))
+            }),
+        ),
+        (
+            Platform::Meteojob,
+            Box::new({
+                let h = http.clone();
+                move |u| Box::new(meteojob(u, h))
+            }),
+        ),
+    ];
+
+    for (platform, factory) in cases {
+        let server = MockServer::start().await;
+        let html = json_ld_fixture(
+            "Senior Rust Engineer",
+            "FrenchTech",
+            "Paris",
+            "CDI",
+            "TELECOMMUTE",
+        );
+
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(html))
+            .mount(&server)
+            .await;
+
+        let scraper = factory(server.uri());
+        let outcome = scraper.scrape(Some("Rust"), Some("Paris")).await;
+
+        assert_eq!(outcome.platform, platform);
+        assert_eq!(outcome.status, ScrapeStatus::Success);
+        assert_eq!(outcome.offers.len(), 1);
+        assert_eq!(outcome.offers[0].contract_type, ContractType::Cdi);
+        assert_eq!(outcome.offers[0].remote_policy, RemotePolicy::FullRemote);
+        assert_eq!(outcome.offers[0].location.city, "Paris");
+        assert!(outcome.offers[0].skills.contains(&"Rust".to_string()));
+    }
+}
+
+#[tokio::test]
+async fn scraper_reports_rate_limited_and_blocked_without_panicking() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&server)
+        .await;
+
+    let scraper = welcome_to_the_jungle(server.uri(), HttpScraperClient::new());
+    let outcome = scraper.scrape(Some("Rust"), None).await;
+    assert_eq!(outcome.status, ScrapeStatus::RateLimited);
+    assert_eq!(outcome.offers.len(), 0);
+
+    let blocked_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&blocked_server)
+        .await;
+
+    let scraper2 = apec(blocked_server.uri(), HttpScraperClient::new());
+    let outcome2 = scraper2.scrape(Some("Rust"), None).await;
+    assert_eq!(outcome2.status, ScrapeStatus::Blocked);
+    assert_eq!(outcome2.offers.len(), 0);
+}
+
+#[tokio::test]
+async fn linkedin_guest_html_extracts_clean_offers() {
+    let server = MockServer::start().await;
+    let html = r#"<!DOCTYPE html><ul><li>
+      <div class="base-card base-search-card" data-entity-urn="urn:li:jobPosting:4367209310">
+        <a class="base-card__full-link" href="https://fr.linkedin.com/jobs/view/developpeur-rust-4367209310?trackingId=abc123">
+          <span class="sr-only">Développeur Rust Senior</span>
+        </a>
+        <div class="search-entity-media">
+          <img data-delayed-url="https://media.licdn.com/logo.png" alt="Devoteam">
+        </div>
+        <div class="base-search-card__info">
+          <h3 class="base-search-card__title">
+            Développeur   Rust   Senior
+          </h3>
+          <h4 class="base-search-card__subtitle">
+            Devoteam France
+          </h4>
+          <span class="job-search-card__location">Paris, Île-de-France</span>
+          <time datetime="2026-12-10">Il y a 2 jours</time>
+        </div>
+      </div>
+    </li></ul>"#;
+
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(html))
+        .mount(&server)
+        .await;
+
+    let scraper = linkedin(server.uri(), HttpScraperClient::new());
+    let outcome = scraper.scrape(Some("Rust"), Some("Paris")).await;
+
+    assert_eq!(outcome.platform, Platform::LinkedIn);
+    assert_eq!(outcome.status, ScrapeStatus::Success);
+    assert_eq!(outcome.offers.len(), 1);
+    let offer = &outcome.offers[0];
+    assert_eq!(offer.external_id, "4367209310");
+    assert_eq!(offer.title, "Développeur Rust Senior");
+    assert_eq!(offer.company.name, "Devoteam France");
+    assert_eq!(offer.location.city, "Paris, Île-de-France");
+    assert_eq!(
+        offer.url,
+        "https://fr.linkedin.com/jobs/view/developpeur-rust-4367209310"
+    );
+    assert!(offer.skills.contains(&"Rust".to_string()));
+}
+
+#[tokio::test]
+async fn freework_json_api_extracts_structured_offers() {
+    let server = MockServer::start().await;
+    let json = r#"[{
+      "id": 705489,
+      "title": "Architecte Rust & PostgreSQL H/F",
+      "slug": "architecte-rust-postgresql",
+      "description": "<p>Mission Backend Rust avec Docker et Kubernetes.</p>",
+      "experienceLevel": "senior",
+      "minAnnualSalary": 65000,
+      "maxAnnualSalary": 75000,
+      "remoteMode": "partial",
+      "contracts": ["contractor"],
+      "location": {
+        "locality": "Lyon",
+        "postalCode": "69001",
+        "adminLevel1": "Auvergne-Rhône-Alpes"
+      },
+      "company": {
+        "name": "VIVERIS",
+        "logo": { "small": "https://api.free-work.com/logo.png" }
+      },
+      "skills": [{ "name": "Rust" }, { "name": "PostgreSQL" }],
+      "publishedAt": "2026-12-14T16:00:06+01:00"
+    }]"#;
+
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(json))
+        .mount(&server)
+        .await;
+
+    let scraper = freework(server.uri(), HttpScraperClient::new());
+    let outcome = scraper.scrape(Some("Rust"), None).await;
+
+    assert_eq!(outcome.platform, Platform::FreeWork);
+    assert_eq!(outcome.status, ScrapeStatus::Success);
+    assert_eq!(outcome.offers.len(), 1);
+    let offer = &outcome.offers[0];
+    assert_eq!(offer.external_id, "705489");
+    assert_eq!(offer.title, "Architecte Rust & PostgreSQL H/F");
+    assert_eq!(offer.company.name, "VIVERIS");
+    assert_eq!(offer.location.city, "Lyon");
+    assert_eq!(offer.location.department.as_deref(), Some("69"));
+    assert_eq!(offer.contract_type, ContractType::Freelance);
+    assert_eq!(offer.remote_policy, RemotePolicy::Hybrid);
+    assert_eq!(offer.experience_level, ExperienceLevel::Senior);
+    assert_eq!(offer.salary.as_ref().and_then(|s| s.min_eur), Some(65_000));
+    assert_eq!(offer.salary.as_ref().and_then(|s| s.max_eur), Some(75_000));
+    assert!(offer.url.ends_with("/fr/tech-it/jobs/architecte-rust-postgresql"));
+    assert!(offer.skills.contains(&"Docker".to_string()));
+}
+
+#[tokio::test]
+async fn hellowork_and_meteojob_cards_extract_real_company_and_url() {
+    let hw_server = MockServer::start().await;
+    let hw_html = r#"<!DOCTYPE html><ul>
+      <li data-id-storage-item-id="83247207">
+        <input type="hidden" name="offerId" value="83247207">
+        <input type="hidden" name="title" value="Développeur Flutter H/F">
+        <input type="hidden" name="company" value="Alpee">
+        <a href="/fr-fr/emplois/83247207.html">Voir</a>
+        <span data-cy="localisationCard">Chambéry - 73</span>
+        <span>CDI Télétravail partiel</span>
+      </li>
+    </ul>"#;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(hw_html))
+        .mount(&hw_server)
+        .await;
+
+    let hw_out = hellowork(hw_server.uri(), HttpScraperClient::new())
+        .scrape(Some("Flutter"), None)
+        .await;
+    assert_eq!(hw_out.offers.len(), 1);
+    assert_eq!(hw_out.offers[0].external_id, "83247207");
+    assert_eq!(hw_out.offers[0].title, "Développeur Flutter H/F");
+    assert_eq!(hw_out.offers[0].company.name, "Alpee");
+    assert_eq!(hw_out.offers[0].location.city, "Chambéry - 73");
+    assert_eq!(hw_out.offers[0].contract_type, ContractType::Cdi);
+    assert!(hw_out.offers[0].url.ends_with("/fr-fr/emplois/83247207.html"));
+
+    let mj_server = MockServer::start().await;
+    let mj_html = r#"<!DOCTYPE html><ul>
+      <li id="job-offer-58535395">
+        <article class="cc-job-offer-list-item__card">
+          <cc-job-offer-logo><img alt="PHI RH" src="/images/logo.png"></cc-job-offer-logo>
+          <div>
+            <h2><a class="cc-job-offer-list-item__link" href="/jobs/58535395">Développeur JAVA</a></h2>
+            <p>PHI RH</p>
+            <span class="cc-badge">Brest (29)</span>
+          </div>
+        </article>
+      </li>
+    </ul>"#;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(mj_html))
+        .mount(&mj_server)
+        .await;
+
+    let mj_out = meteojob(mj_server.uri(), HttpScraperClient::new())
+        .scrape(Some("Java"), None)
+        .await;
+    assert_eq!(mj_out.offers.len(), 1);
+    assert_eq!(mj_out.offers[0].external_id, "58535395");
+    assert_eq!(mj_out.offers[0].title, "Développeur JAVA");
+    assert_eq!(mj_out.offers[0].company.name, "PHI RH");
+    assert_eq!(mj_out.offers[0].location.city, "Brest (29)");
+    assert!(mj_out.offers[0].url.ends_with("/jobs/58535395"));
+}

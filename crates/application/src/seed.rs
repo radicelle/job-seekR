@@ -1,0 +1,178 @@
+use chrono::{Duration, Utc};
+use jobseekr_domain::model::job::{
+    Company, ContractType, ExperienceLevel, JobId, JobOffer, Location, RemotePolicy, SalaryRange,
+};
+use jobseekr_domain::model::platform::Platform;
+
+/// Builds a curated set of realistic French pure-player job offers across all 7 platforms.
+#[allow(clippy::too_many_lines)]
+pub fn demo_french_jobs() -> Vec<JobOffer> {
+    let now = Utc::now();
+
+    let raw = vec![
+        (
+            Platform::WelcomeToTheJungle,
+            "Staff Rust Backend Engineer",
+            "Qonto",
+            "Paris",
+            Some("75"),
+            Some("Île-de-France"),
+            ContractType::Cdi,
+            RemotePolicy::Hybrid,
+            ExperienceLevel::Lead,
+            Some((80_000, 100_000)),
+            vec!["Rust", "PostgreSQL", "Axum", "Kafka", "Kubernetes"],
+            "Construisez le cœur bancaire haute performance de Qonto en Rust avec une architecture DDD stricte.",
+            "https://www.welcometothejungle.com/fr/companies/qonto/jobs/staff-rust-engineer",
+            1,
+        ),
+        (
+            Platform::FreeWork,
+            "Architecte Rust & WebAssembly (Freelance)",
+            "Ledger",
+            "Paris",
+            Some("75"),
+            Some("Île-de-France"),
+            ContractType::Freelance,
+            RemotePolicy::FullRemote,
+            ExperienceLevel::Senior,
+            Some((95_000, 120_000)),
+            vec!["Rust", "WebAssembly", "TypeScript", "React", "Cryptography"],
+            "Mission freelance longue durée : partage du modèle métier Rust vers le navigateur via WebAssembly.",
+            "https://www.free-work.com/fr/tech-it/rust-wasm-architect",
+            2,
+        ),
+        (
+            Platform::Apec,
+            "Lead Developer Rust / Systèmes Distribués",
+            "OVHcloud",
+            "Lille",
+            Some("59"),
+            Some("Hauts-de-France"),
+            ContractType::Cdi,
+            RemotePolicy::Hybrid,
+            ExperienceLevel::Lead,
+            Some((68_000, 85_000)),
+            vec!["Rust", "Linux", "PostgreSQL", "OpenTelemetry", "Docker"],
+            "Pilotez la refonte du plan de contrôle cloud souverain européen en Rust 2024.",
+            "https://www.apec.fr/candidat/recherche-emploi.html/emploi/detail-offre/ovh-rust-lead",
+            3,
+        ),
+        (
+            Platform::HelloWork,
+            "Développeur Fullstack React / TypeScript",
+            "Doctolib",
+            "Nantes",
+            Some("44"),
+            Some("Pays de la Loire"),
+            ContractType::Cdi,
+            RemotePolicy::Hybrid,
+            ExperienceLevel::Mid,
+            Some((52_000, 64_000)),
+            vec!["React", "TypeScript", "Playwright", "Tailwind", "GraphQL"],
+            "Rejoignez l'équipe santé numérique à Nantes avec tests E2E Playwright en TDD.",
+            "https://www.hellowork.com/fr-fr/emplois/doctolib-react-nantes.html",
+            4,
+        ),
+        (
+            Platform::FranceTravail,
+            "Ingénieur Data & Backend Rust",
+            "Mistral AI",
+            "Paris",
+            Some("75"),
+            Some("Île-de-France"),
+            ContractType::Cdi,
+            RemotePolicy::OnSite,
+            ExperienceLevel::Senior,
+            Some((90_000, 130_000)),
+            vec!["Rust", "Python", "PostgreSQL", "CUDA", "Distributed Systems"],
+            "Optimisez l'orchestration d'inférence à très faible latence au sein de l'équipe infrastructure.",
+            "https://candidat.francetravail.fr/offres/recherche/detail/mistral-rust",
+            5,
+        ),
+        (
+            Platform::Cadremploi,
+            "Engineering Manager Platform & SRE",
+            "Alan",
+            "Lyon",
+            Some("69"),
+            Some("Auvergne-Rhône-Alpes"),
+            ContractType::Cdi,
+            RemotePolicy::FullRemote,
+            ExperienceLevel::Executive,
+            Some((85_000, 110_000)),
+            vec!["Kubernetes", "Terraform", "PostgreSQL", "Go", "Rust"],
+            "Managez une équipe distribuée en full-remote en France sur la fiabilité et l'observabilité.",
+            "https://www.cadremploi.fr/emploi/detail_offre/alan-em-sre",
+            6,
+        ),
+        (
+            Platform::Meteojob,
+            "Développeur Backend Rust Junior",
+            "Meilisearch",
+            "Montpellier",
+            Some("34"),
+            Some("Occitanie"),
+            ContractType::Cdi,
+            RemotePolicy::FullRemote,
+            ExperienceLevel::Junior,
+            Some((42_000, 50_000)),
+            vec!["Rust", "Search", "Benchmarking", "GitHub"],
+            "Contribuez au moteur de recherche open-source ultra-rapide écrit en Rust.",
+            "https://www.meteojob.com/emploi/meilisearch-rust-junior",
+            7,
+        ),
+    ];
+
+    raw.into_iter()
+        .map(
+            |(
+                platform,
+                title,
+                company_name,
+                city,
+                department,
+                region,
+                contract_type,
+                remote_policy,
+                experience_level,
+                salary_pair,
+                skills,
+                description,
+                url,
+                days_ago,
+            )| {
+                let mut offer = JobOffer {
+                    id: JobId::new_random(),
+                    platform,
+                    external_id: format!("demo-{}-{}", platform.slug(), days_ago),
+                    title: title.to_string(),
+                    company: Company {
+                        name: company_name.to_string(),
+                        logo_url: None,
+                        website: None,
+                        industry: Some("Tech & Software".to_string()),
+                    },
+                    description: description.to_string(),
+                    location: Location {
+                        city: city.to_string(),
+                        department: department.map(str::to_string),
+                        region: region.map(str::to_string),
+                        country: "France".to_string(),
+                    },
+                    contract_type,
+                    remote_policy,
+                    experience_level,
+                    salary: salary_pair
+                        .and_then(|(min, max)| SalaryRange::new(Some(min), Some(max)).ok()),
+                    skills: skills.into_iter().map(str::to_string).collect(),
+                    url: url.to_string(),
+                    published_at: now - Duration::days(days_ago),
+                    scraped_at: now,
+                };
+                offer.id = JobId::from_dedup_key(&offer.dedup_key());
+                offer
+            },
+        )
+        .collect()
+}
