@@ -275,6 +275,7 @@ async fn hellowork_and_meteojob_cards_extract_real_company_and_url() {
     assert_eq!(hw_out.offers[0].title, "Développeur Flutter H/F");
     assert_eq!(hw_out.offers[0].company.name, "Alpee");
     assert_eq!(hw_out.offers[0].location.city, "Chambéry - 73");
+    assert_eq!(hw_out.offers[0].location.department.as_deref(), Some("73"));
     assert_eq!(hw_out.offers[0].contract_type, ContractType::Cdi);
     assert!(hw_out.offers[0].url.ends_with("/fr-fr/emplois/83247207.html"));
 
@@ -286,6 +287,7 @@ async fn hellowork_and_meteojob_cards_extract_real_company_and_url() {
           <div>
             <h2><a class="cc-job-offer-list-item__link" href="/jobs/58535395">Développeur JAVA</a></h2>
             <p>PHI RH</p>
+            <span class="cc-badge">Nouveau</span>
             <span class="cc-badge">Brest (29)</span>
           </div>
         </article>
@@ -304,5 +306,26 @@ async fn hellowork_and_meteojob_cards_extract_real_company_and_url() {
     assert_eq!(mj_out.offers[0].title, "Développeur JAVA");
     assert_eq!(mj_out.offers[0].company.name, "PHI RH");
     assert_eq!(mj_out.offers[0].location.city, "Brest (29)");
+    assert_eq!(mj_out.offers[0].location.department.as_deref(), Some("29"));
     assert!(mj_out.offers[0].url.ends_with("/jobs/58535395"));
+
+    let ft_server = MockServer::start().await;
+    let ft_html = r#"<!DOCTYPE html><ul>
+      <li class="result">
+        <a href="/offres/recherche/detail/217PFYQ"><h2>Développeur Java Keycloak (H/F)</h2></a>
+        <p class="company">SERA - 69 - Lyon 3e Arrondissement</p>
+      </li>
+    </ul>"#;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(ft_html))
+        .mount(&ft_server)
+        .await;
+
+    let ft_out = france_travail(ft_server.uri(), HttpScraperClient::new())
+        .scrape(Some("Java"), None)
+        .await;
+    assert_eq!(ft_out.offers.len(), 1);
+    assert_eq!(ft_out.offers[0].company.name, "SERA");
+    assert_eq!(ft_out.offers[0].location.department.as_deref(), Some("69"));
+    assert_eq!(ft_out.offers[0].location.city, "Lyon 3e Arrondissement");
 }

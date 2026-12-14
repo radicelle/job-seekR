@@ -196,7 +196,13 @@ pub fn matches_filter(job: &JobOffer, filter: &JobFilter, now: DateTime<Utc>) ->
             let remote_match =
                 criteria.include_remote && job.remote_policy == RemotePolicy::FullRemote;
             let term_match = criteria.terms.iter().any(|term| {
+                let stem = if term.len() >= 5 && term.ends_with('s') {
+                    term.trim_end_matches('s')
+                } else {
+                    term.as_str()
+                };
                 city_folded.contains(term)
+                    || (stem != term.as_str() && city_folded.contains(stem))
                     || dept_folded.as_deref().is_some_and(|d| d.contains(term))
                     || region_folded.as_deref().is_some_and(|r| r.contains(term))
             });

@@ -246,6 +246,64 @@ fn select_text(card: &scraper::ElementRef<'_>, sel: &Selector) -> Option<String>
         .filter(|s| !s.is_empty())
 }
 
+fn is_non_location_badge(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    lower.is_empty()
+        || matches!(
+            lower.as_str(),
+            "nouveau"
+                | "cdi"
+                | "cdd"
+                | "freelance"
+                | "stage"
+                | "alternance"
+                | "intérim"
+                | "interim"
+                | "temps plein"
+                | "temps partiel"
+                | "télétravail"
+                | "teletravail"
+        )
+        || lower.contains('€')
+        || lower.contains("/an")
+        || lower.contains("/mois")
+        || lower.contains("/jour")
+}
+
+fn extract_dept_from_city(city: &str) -> Option<String> {
+    let trimmed = city.trim();
+    if let Some(open) = trimmed.rfind('(')
+        && let Some(close) = trimmed[open + 1..].find(')')
+    {
+        let code = trimmed[open + 1..open + 1 + close].trim();
+        if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Some(code.to_string());
+        }
+    }
+    if let Some((_, tail)) = trimmed.rsplit_once(" - ") {
+        let code = tail.trim();
+        if code.len() == 2 && code.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Some(code.to_string());
+        }
+    }
+    None
+}
+
+fn split_france_travail_company(raw: &str) -> Option<(String, String, String)> {
+    let parts: Vec<&str> = raw.split(" - ").map(str::trim).collect();
+    if parts.len() >= 3 {
+        let dept = parts[parts.len() - 2];
+        let city = parts[parts.len() - 1];
+        if dept.len() == 2 && dept.chars().all(|c| c.is_ascii_alphanumeric()) && !city.is_empty() {
+            let company = parts[..parts.len() - 2].join(" - ");
+            if !company.is_empty() {
+                return Some((company, dept.to_string(), city.to_string()));
+            }
+        }
+    }
+    None
+}
+
 #[allow(clippy::too_many_lines)]
 fn extract_html_cards(
     document: &Html,
@@ -300,7 +358,7 @@ fn extract_html_cards(
             continue;
         };
 
-        let company_name = select_attr(&card, &hw_company_sel, "value")
+        let mut company_name = select_attr(&card, &hw_company_sel, "value")
             .or_else(|| select_text(&card, &company_sel))
             .or_else(|| select_attr(&card, &logo_sel, "alt"))
             .unwrap_or_else(|| "Entreprise".to_string());
@@ -308,7 +366,26 @@ fn extract_html_cards(
         let logo_url = select_attr(&card, &logo_sel, "src")
             .map(|src| resolve_url(base_url, &src));
 
-        let city = select_text(&card, &loc_sel).unwrap_or_else(|| "France".to_string());
+        let mut city = if platform == Platform::Meteojob {
+            card.select(&loc_sel)
+                .map(|el| normalize_ws(&el.text().collect::<String>()))
+                .find(|txt| !is_non_location_badge(txt))
+                .unwrap_or_else(|| "France".to_string())
+        } else {
+            select_text(&card, &loc_sel).unwrap_or_else(|| "France".to_string())
+        };
+
+        let mut department: Option<String> = None;
+        if platform == Platform::FranceTravail
+            && let Some((clean_co, dept, clean_city)) = split_france_travail_company(&company_name)
+        {
+            company_name = clean_co;
+            department = Some(dept);
+            city = clean_city;
+        }
+        if department.is_none() {
+            department = extract_dept_from_city(&city);
+        }
 
         let href = card
             .select(&link_sel)
@@ -349,7 +426,12 @@ fn extract_html_cards(
                 industry: None,
             },
             description: full_text,
-            location: Location::france(city),
+            location: Location {
+                city,
+                department,
+                region: None,
+                country: "France".to_string(),
+            },
             contract_type,
             remote_policy,
             experience_level,
@@ -456,7 +538,12 @@ pub fn extract_linkedin_guest_cards(html: &str, base_url: &str) -> Vec<JobOffer>
                 industry: None,
             },
             description: full_text,
-            location: Location::france(city),
+            location: Location {
+                department: extract_dept_from_city(&city),
+                city,
+                region: None,
+                country: "France".to_string(),
+            },
             contract_type,
             remote_policy,
             experience_level,

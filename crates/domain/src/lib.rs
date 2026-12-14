@@ -226,6 +226,26 @@ mod tests {
         let br_res = filter_and_rank_jobs(&jobs, &bretagne, Utc::now()).expect("valid");
         assert_eq!(br_res.total, 1);
         assert_eq!(br_res.items[0].company.name, "D");
+
+        let herouville = sample_offer(
+            Platform::HelloWork,
+            "Rust Dev",
+            "H",
+            "Hérouville-Saint-Clair - 14",
+            None,
+            None,
+            &[],
+        );
+        let h_res = filter_and_rank_jobs(
+            &[herouville],
+            &JobFilter {
+                location: Some("Hérouvilles".to_string()),
+                ..Default::default()
+            },
+            Utc::now(),
+        )
+        .expect("valid");
+        assert_eq!(h_res.total, 1);
     }
 
     #[test]

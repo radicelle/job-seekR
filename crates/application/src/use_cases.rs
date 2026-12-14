@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -131,6 +132,11 @@ impl ScrapePlatformsUseCase {
 
         let timeout_dur = self.per_platform_timeout;
         let semaphore = Arc::new(Semaphore::new(4));
+        let mut platform_locks: HashMap<Platform, Arc<Semaphore>> = HashMap::new();
+        for p in Platform::all() {
+            platform_locks.insert(*p, Arc::new(Semaphore::new(1)));
+        }
+        let multi_criteria = effective_criteria.len() > 1;
         let mut join_set = JoinSet::new();
 
         for criterion in effective_criteria {
@@ -146,8 +152,13 @@ impl ScrapePlatformsUseCase {
 
             for scraper in selected {
                 let permit = Arc::clone(&semaphore);
+                let platform_lock = platform_locks
+                    .get(&scraper.platform())
+                    .cloned()
+                    .unwrap_or_else(|| Arc::new(Semaphore::new(1)));
                 let crit_owned = criterion.clone();
                 join_set.spawn(async move {
+                    let _platform_guard = platform_lock.acquire_owned().await;
                     let _acquired = permit.acquire_owned().await;
                     let platform = scraper.platform();
                     let started_at = Utc::now();
@@ -172,6 +183,10 @@ impl ScrapePlatformsUseCase {
                             error_message: Some("scrape timed out".to_string()),
                         }
                     };
+
+                    if multi_criteria {
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                    }
 
                     for offer in &mut outcome.offers {
                         offer.search_id = Some(search_id);
