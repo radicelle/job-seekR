@@ -10,7 +10,8 @@ export type PlatformSlug =
   | "remotive"
   | "arbeitnow"
   | "jobicy"
-  | "adzuna";
+  | "adzuna"
+  | "remote_ok";
 
 export type ContractType =
   | "cdi"

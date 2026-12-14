@@ -14,7 +14,7 @@ use crate::scrapers::http_client::{FetchResult, HttpScraperClient};
 use crate::scrapers::json_ld::{
     extract_adzuna_json_offers, extract_arbeitnow_json_offers, extract_france_travail_v2_json_offers,
     extract_freework_json_offers, extract_jobicy_json_offers, extract_jobs_from_html,
-    extract_linkedin_guest_cards, extract_remotive_json_offers,
+    extract_linkedin_guest_cards, extract_remoteok_json_offers, extract_remotive_json_offers,
 };
 
 /// Configuration for a French pure-player job board scraper.
@@ -139,11 +139,21 @@ impl LinkedInScraper {
                 if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
                     pairs.append_pair("keywords", q);
                 }
-                let loc = location
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("France");
+                let raw_loc = location.map(str::trim).filter(|s| !s.is_empty());
+                let is_remote_query = raw_loc.is_some_and(|l| {
+                    l.eq_ignore_ascii_case("remote")
+                        || l.eq_ignore_ascii_case("télétravail")
+                        || l.eq_ignore_ascii_case("teletravail")
+                });
+                let loc = if is_remote_query {
+                    "France"
+                } else {
+                    raw_loc.unwrap_or("France")
+                };
                 pairs.append_pair("location", loc);
+                if is_remote_query {
+                    pairs.append_pair("f_WT", "2");
+                }
                 pairs.append_pair("start", "0");
             }
             url_str = parsed.to_string();
@@ -385,7 +395,7 @@ impl JobScraper for RemotiveApiScraper {
         if let Ok(mut parsed) = url::Url::parse(&url_str) {
             {
                 let mut pairs = parsed.query_pairs_mut();
-                pairs.append_pair("limit", "30");
+                pairs.append_pair("limit", "50");
                 if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
                     pairs.append_pair("search", q);
                 }
@@ -475,7 +485,7 @@ impl JobScraper for JobicyApiScraper {
         if let Ok(mut parsed) = url::Url::parse(&url_str) {
             {
                 let mut pairs = parsed.query_pairs_mut();
-                pairs.append_pair("count", "25");
+                pairs.append_pair("count", "50");
                 pairs.append_pair("geo", "france");
                 if let Some(tag) = query
                     .and_then(|q| q.split_whitespace().next())
@@ -565,7 +575,7 @@ impl JobScraper for AdzunaApiScraper {
                 let mut pairs = parsed.query_pairs_mut();
                 pairs.append_pair("app_id", creds.client_id.trim());
                 pairs.append_pair("app_key", creds.client_secret.trim());
-                pairs.append_pair("results_per_page", "25");
+                pairs.append_pair("results_per_page", "50");
                 if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
                     pairs.append_pair("what", q);
                 }
@@ -790,5 +800,76 @@ pub async fn verify_adzuna_credentials(
         FetchResult::Blocked { reason, .. } => Err(DomainError::InvalidFilter {
             reason: format!("Adzuna credentials rejected: {reason}"),
         }),
+    }
+}
+
+/// Verifies `LinkedIn` `OAuth2` credentials live before persisting them.
+pub async fn verify_linkedin_oauth(
+    http: &HttpScraperClient,
+    client_id: &str,
+    client_secret: &str,
+) -> Result<(), DomainError> {
+    let url = "https://www.linkedin.com/oauth/v2/accessToken";
+    let form = [
+        ("grant_type", "client_credentials"),
+        ("client_id", client_id.trim()),
+        ("client_secret", client_secret.trim()),
+    ];
+    match http.post_form_json(url, &form).await {
+        FetchResult::Html(body) => {
+            let val: Value = serde_json::from_str(&body).map_err(|_| DomainError::InvalidFilter {
+                reason: "Invalid OAuth2 response from LinkedIn".to_string(),
+            })?;
+            if val.get("access_token").and_then(Value::as_str).is_some() {
+                Ok(())
+            } else {
+                Err(DomainError::InvalidFilter {
+                    reason: "LinkedIn OAuth2 rejected these credentials".to_string(),
+                })
+            }
+        }
+        FetchResult::Blocked { reason, .. } => Err(DomainError::InvalidFilter {
+            reason: format!("LinkedIn OAuth2 verification failed: {reason}"),
+        }),
+    }
+}
+
+/// Scraper for `RemoteOK`'s public API (`/api`).
+#[derive(Clone)]
+pub struct RemoteOkApiScraper {
+    base_url: String,
+    http: HttpScraperClient,
+}
+
+#[async_trait]
+impl JobScraper for RemoteOkApiScraper {
+    fn platform(&self) -> Platform {
+        Platform::RemoteOk
+    }
+
+    async fn scrape(&self, query: Option<&str>, _location: Option<&str>) -> ScraperOutcome {
+        let base = self.base_url.trim_end_matches('/');
+        let url_str = format!("{base}/api");
+        match self.http.fetch_json(&url_str).await {
+            FetchResult::Html(body) => ScraperOutcome {
+                platform: Platform::RemoteOk,
+                status: ScrapeStatus::Success,
+                offers: extract_remoteok_json_offers(&body, &self.base_url, query),
+                error_message: None,
+            },
+            FetchResult::Blocked { status, reason } => ScraperOutcome {
+                platform: Platform::RemoteOk,
+                status,
+                offers: Vec::new(),
+                error_message: Some(reason),
+            },
+        }
+    }
+}
+
+pub fn remote_ok(base_url: impl Into<String>, http: HttpScraperClient) -> RemoteOkApiScraper {
+    RemoteOkApiScraper {
+        base_url: base_url.into(),
+        http,
     }
 }

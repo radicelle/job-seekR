@@ -280,7 +280,7 @@ test("renders clean user-facing UI without dev jargon, all 8 platforms, and job 
     (await page.locator("aside").innerText());
   expect(chromeText).not.toMatch(/WASM|DDD|Scraper|Scraping|OpenAPI|pure-player|Filtres génériques/i);
 
-  // All 12 platforms
+  // All 13 platforms
   for (const name of [
     "LinkedIn",
     "Welcome to the Jungle",
@@ -294,6 +294,7 @@ test("renders clean user-facing UI without dev jargon, all 8 platforms, and job 
     "Arbeitnow",
     "Jobicy",
     "Adzuna",
+    "RemoteOK",
   ]) {
     await expect(page.getByTestId("platform-filters")).toContainText(name);
   }
@@ -639,5 +640,47 @@ test.describe("TanStack Router & History State Preservation", () => {
 
     await page.getByTestId("integrations-back-btn").click();
     await expect(page).toHaveURL(/\/jobs/);
+  });
+
+  test("switches between Toutes les offres and Full Remote tab with URL sync and Back/Forward", async ({
+    page,
+  }) => {
+    let remoteScrapeBody: { location?: string; platforms?: string[] } = {};
+    await page.route("**/api/v1/scrapes", async (route) => {
+      remoteScrapeBody = route.request().postDataJSON() as typeof remoteScrapeBody;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ total_found: 3, total_upserted: 3, runs: [] }),
+      });
+    });
+
+    await page.goto("/jobs");
+    await expect(page.getByTestId("tab-all")).toContainText("Toutes les offres");
+    await expect(page.getByTestId("tab-remote")).toContainText("Full Remote");
+    await expect(page.getByTestId("job-card")).toHaveCount(3);
+
+    // Switch to Full Remote tab -> URL gets ?tab=remote and shows only Full Remote offers
+    await page.getByTestId("tab-remote").click();
+    await expect(page).toHaveURL(/tab=remote/);
+    await expect(page.getByTestId("job-card")).toHaveCount(1);
+    await expect(page.getByText("Ledger")).toBeVisible();
+
+    // Trigger search in Full Remote tab -> targets remote platforms with location="remote"
+    await page.getByTestId("search-submit-btn").click();
+    await expect(page.getByTestId("scrape-toast")).toContainText("3 offres");
+    expect(remoteScrapeBody).toMatchObject({ location: "remote" });
+    expect(remoteScrapeBody.platforms).toEqual(
+      expect.arrayContaining(["remotive", "remote_ok", "jobicy", "arbeitnow"])
+    );
+
+    // Browser Back -> returns to Toutes les offres (3 cards)
+    await page.goBack();
+    await expect(page.getByTestId("job-card")).toHaveCount(3);
+
+    // Browser Forward -> returns to Full Remote tab (1 card)
+    await page.goForward();
+    await expect(page).toHaveURL(/tab=remote/);
+    await expect(page.getByTestId("job-card")).toHaveCount(1);
   });
 });

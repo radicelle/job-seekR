@@ -87,6 +87,7 @@ const ALL_PLATFORMS: { slug: PlatformSlug; name: string }[] = [
   { slug: "remotive", name: "Remotive" },
   { slug: "arbeitnow", name: "Arbeitnow" },
   { slug: "jobicy", name: "Jobicy" },
+  { slug: "remote_ok", name: "RemoteOK" },
   { slug: "adzuna", name: "Adzuna" },
 ];
 
@@ -99,6 +100,7 @@ const DEFAULT_SELECTED_PLATFORMS: PlatformSlug[] = [
   "remotive",
   "arbeitnow",
   "jobicy",
+  "remote_ok",
 ];
 
 interface WelcomeOnboardingProps {

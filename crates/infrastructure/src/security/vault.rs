@@ -114,6 +114,15 @@ pub fn default_integration_catalog() -> Vec<IntegrationStatus> {
             docs_url: "https://developer.adzuna.com/".to_string(),
             description: "API officielle gratuite agrégeant des milliers d'offres françaises supplémentaires.".to_string(),
         },
+        IntegrationStatus {
+            provider: "linkedin".to_string(),
+            display_name: "LinkedIn (OAuth2 Officiel)".to_string(),
+            auth_type: "oauth2_client_credentials".to_string(),
+            connected: false,
+            client_id_masked: None,
+            docs_url: "https://www.linkedin.com/developers/apps".to_string(),
+            description: "Optionnel : connectez une application LinkedIn Developer (OAuth2) en complément du mode public déjà actif.".to_string(),
+        },
     ]
 }
 

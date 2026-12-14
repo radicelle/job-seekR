@@ -6,7 +6,7 @@ use jobseekr_infrastructure::scrapers::geo::FrenchGeoResolver;
 use jobseekr_infrastructure::scrapers::http_client::HttpScraperClient;
 use jobseekr_infrastructure::scrapers::platforms::{
     adzuna, apec, arbeitnow, cadremploi, france_travail, freework, hellowork, jobicy, linkedin,
-    meteojob, remotive, welcome_to_the_jungle,
+    meteojob, remote_ok, remotive, welcome_to_the_jungle,
 };
 use wiremock::matchers::{method, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -443,4 +443,23 @@ async fn remotive_arbeitnow_jobicy_and_adzuna_json_apis_extract_offers() {
     assert_eq!(adzuna_out.offers.len(), 1);
     assert_eq!(adzuna_out.offers[0].platform, Platform::Adzuna);
     assert_eq!(adzuna_out.offers[0].location.department.as_deref(), Some("14"));
+
+    let rok_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"[{"legal":"RemoteOK API"},{"id":"1138907","position":"Staff Backend Engineer","company":"GitLab","location":"Worldwide","tags":["rust","backend"],"salary_min":120000,"salary_max":160000,"url":"https://remoteok.com/remote-jobs/1138907","date":"2026-12-13T01:40:16+00:00"}]"#,
+        ))
+        .mount(&rok_server)
+        .await;
+    let rok_out = remote_ok(rok_server.uri(), HttpScraperClient::new())
+        .scrape(Some("Rust"), None)
+        .await;
+    assert_eq!(rok_out.offers.len(), 1);
+    assert_eq!(rok_out.offers[0].platform, Platform::RemoteOk);
+    assert_eq!(rok_out.offers[0].remote_policy, RemotePolicy::FullRemote);
+    assert_eq!(rok_out.offers[0].salary.as_ref().and_then(|s| s.min_eur), Some(120_000));
+
+    let li_remote_url = linkedin("https://www.linkedin.com", HttpScraperClient::new())
+        .build_search_url(Some("Rust"), Some("remote"));
+    assert!(li_remote_url.contains("f_WT=2"));
 }

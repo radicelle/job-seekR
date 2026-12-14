@@ -37,7 +37,10 @@ import {
   type SortBy,
 } from "./types/domain";
 
+export type JobsTab = "all" | "remote";
+
 export interface JobSearchParams {
+  tab?: JobsTab;
   q?: string;
   loc?: string;
   platforms?: PlatformSlug[];
@@ -50,6 +53,16 @@ export interface JobSearchParams {
   pageSize?: number;
   searchId?: string;
 }
+
+const REMOTE_PLATFORMS: PlatformSlug[] = [
+  "remotive",
+  "remote_ok",
+  "arbeitnow",
+  "jobicy",
+  "linkedin",
+  "free_work",
+  "adzuna",
+];
 
 const VALID_PLATFORMS = new Set<PlatformSlug>([
   "linkedin",
@@ -64,6 +77,7 @@ const VALID_PLATFORMS = new Set<PlatformSlug>([
   "arbeitnow",
   "jobicy",
   "adzuna",
+  "remote_ok",
 ]);
 const VALID_CONTRACTS = new Set<ContractType>([
   "cdi",
@@ -135,8 +149,10 @@ export function validateJobSearch(
     typeof raw.searchId === "string" && raw.searchId.trim().length > 0
       ? raw.searchId.trim()
       : undefined;
+  const tab: JobsTab | undefined = raw.tab === "remote" ? "remote" : undefined;
 
   return {
+    ...(tab ? { tab } : {}),
     ...(q ? { q } : {}),
     ...(loc ? { loc } : {}),
     ...(platforms ? { platforms } : {}),
@@ -240,16 +256,45 @@ function JobsDashboardPage() {
   const navigate = useNavigate();
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
+  const activeTab: JobsTab = search.tab === "remote" ? "remote" : "all";
   const filter = useMemo(() => searchParamsToFilter(search), [search]);
+  const effectiveFilter = useMemo<JobFilter>(
+    () =>
+      activeTab === "remote"
+        ? {
+            ...filter,
+            remote_policies: ["full_remote"],
+          }
+        : filter,
+    [activeTab, filter]
+  );
 
   const wasmResult = useMemo(() => {
     if (!wasmReady) return null;
-    return filterJobs(allJobs, filter);
-  }, [wasmReady, filterJobs, allJobs, filter]);
+    return filterJobs(allJobs, effectiveFilter);
+  }, [wasmReady, filterJobs, allJobs, effectiveFilter]);
 
   const displayedJobs = wasmResult?.items ?? allJobs;
   const totalCount = wasmResult?.total ?? displayedJobs.length;
   const facets = wasmResult?.facets ?? EMPTY_FACETS;
+  const remoteTotalCount = useMemo(
+    () => allJobs.filter((j) => j.remote_policy === "full_remote").length,
+    [allJobs]
+  );
+
+  const switchTab = useCallback(
+    (nextTab: JobsTab) => {
+      void navigate({
+        to: "/jobs",
+        search: {
+          ...filterToSearchParams({ ...filter, page: 1 }),
+          ...(nextTab === "remote" ? { tab: "remote" as const } : {}),
+        },
+        replace: false,
+      });
+    },
+    [filter, navigate]
+  );
 
   const updateFilter = useCallback(
     (
@@ -259,19 +304,22 @@ function JobsDashboardPage() {
       const next = updater(filter);
       void navigate({
         to: "/jobs",
-        search: filterToSearchParams(next),
+        search: {
+          ...filterToSearchParams(next),
+          ...(activeTab === "remote" ? { tab: "remote" as const } : {}),
+        },
         replace,
       });
     },
-    [filter, navigate]
+    [filter, activeTab, navigate]
   );
 
   const resetFilters = useCallback(() => {
     void navigate({
       to: "/jobs",
-      search: {},
+      search: activeTab === "remote" ? { tab: "remote" as const } : {},
     });
-  }, [navigate]);
+  }, [activeTab, navigate]);
 
   const handleSelectJob = useCallback(
     (job: JobOffer) => {
@@ -290,8 +338,19 @@ function JobsDashboardPage() {
   }, [changeDomain, navigate]);
 
   const handleSearchSubmit = useCallback(() => {
-    void triggerSearch(filter);
-  }, [triggerSearch, filter]);
+    if (activeTab === "remote") {
+      void triggerSearch({
+        ...effectiveFilter,
+        location: "remote",
+        platforms:
+          effectiveFilter.platforms.length > 0
+            ? effectiveFilter.platforms
+            : REMOTE_PLATFORMS,
+      });
+      return;
+    }
+    void triggerSearch(effectiveFilter);
+  }, [activeTab, triggerSearch, effectiveFilter]);
 
   const handleOpenIntegrations = useCallback(() => {
     void navigate({ to: "/integrations" });
@@ -341,10 +400,64 @@ function JobsDashboardPage() {
 
         <PlatformStatusBar platforms={platforms} />
 
+        <div
+          role="tablist"
+          aria-label="Vue des offres"
+          className="inline-flex items-center gap-1 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "all"}
+            data-testid="tab-all"
+            onClick={() => switchTab("all")}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              activeTab === "all"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            Toutes les offres
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] ${
+                activeTab === "all"
+                  ? "bg-indigo-500 text-white"
+                  : "bg-slate-100 text-slate-600"
+              }`}
+            >
+              {allJobs.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "remote"}
+            data-testid="tab-remote"
+            onClick={() => switchTab("remote")}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+              activeTab === "remote"
+                ? "bg-emerald-600 text-white shadow-xs"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+          >
+            Full Remote
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] ${
+                activeTab === "remote"
+                  ? "bg-emerald-500 text-white"
+                  : "bg-emerald-50 text-emerald-700"
+              }`}
+            >
+              {remoteTotalCount}
+            </span>
+          </button>
+        </div>
+
         <div className="flex items-start gap-6">
           <FilterSidebar
             metadata={metadata}
-            filter={filter}
+            filter={effectiveFilter}
             facets={facets}
             mobileOpen={mobileFiltersOpen}
             onCloseMobile={() => setMobileFiltersOpen(false)}
@@ -354,7 +467,10 @@ function JobsDashboardPage() {
                 next.min_salary_eur !== filter.min_salary_eur;
               void navigate({
                 to: "/jobs",
-                search: filterToSearchParams(next),
+                search: {
+                  ...filterToSearchParams(next),
+                  ...(activeTab === "remote" ? { tab: "remote" as const } : {}),
+                },
                 replace: isSliderOnly,
               });
             }}

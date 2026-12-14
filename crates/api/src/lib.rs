@@ -22,7 +22,7 @@ use jobseekr_domain::model::scrape::{
 use jobseekr_domain::ports::CredentialsRepository;
 use jobseekr_infrastructure::scrapers::http_client::HttpScraperClient;
 use jobseekr_infrastructure::scrapers::platforms::{
-    verify_adzuna_credentials, verify_france_travail_oauth,
+    verify_adzuna_credentials, verify_france_travail_oauth, verify_linkedin_oauth,
 };
 use serde::{Deserialize, Serialize};
 use tower_http::compression::CompressionLayer;
@@ -422,6 +422,9 @@ async fn connect_integration(
             }
             "adzuna" => {
                 verify_adzuna_credentials(&state.http_client, &client_id, &client_secret).await?;
+            }
+            "linkedin" => {
+                verify_linkedin_oauth(&state.http_client, &client_id, &client_secret).await?;
             }
             other => {
                 return Err(AppError(DomainError::UnknownPlatform {

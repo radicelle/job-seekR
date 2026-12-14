@@ -20,6 +20,7 @@ const PLATFORM_NAMES: Record<PlatformSlug, string> = {
   arbeitnow: "Arbeitnow",
   jobicy: "Jobicy",
   adzuna: "Adzuna",
+  remote_ok: "RemoteOK",
 };
 
 const PLATFORM_COLORS: Record<PlatformSlug, string> = {
@@ -35,6 +36,7 @@ const PLATFORM_COLORS: Record<PlatformSlug, string> = {
   arbeitnow: "bg-indigo-100 text-indigo-800 border-indigo-200",
   jobicy: "bg-fuchsia-100 text-fuchsia-800 border-fuchsia-200",
   adzuna: "bg-lime-100 text-lime-800 border-lime-200",
+  remote_ok: "bg-orange-100 text-orange-800 border-orange-200",
 };
 
 export function formatSalary(job: JobOffer): string | null {

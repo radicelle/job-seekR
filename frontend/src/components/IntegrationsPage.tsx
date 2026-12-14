@@ -236,7 +236,9 @@ export function IntegrationsPage({ onBack }: IntegrationsPageProps) {
                         placeholder={
                           item.provider === "france_travail"
                             ? "Client ID (ex: PAR_...)"
-                            : "App ID"
+                            : item.provider === "linkedin"
+                              ? "Client ID LinkedIn"
+                              : "App ID"
                         }
                         value={f.clientId}
                         onChange={(e) =>
@@ -257,7 +259,9 @@ export function IntegrationsPage({ onBack }: IntegrationsPageProps) {
                         placeholder={
                           item.provider === "france_travail"
                             ? "Client Secret"
-                            : "App Key"
+                            : item.provider === "linkedin"
+                              ? "Client Secret LinkedIn"
+                              : "App Key"
                         }
                         value={f.clientSecret}
                         onChange={(e) =>

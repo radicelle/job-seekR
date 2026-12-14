@@ -199,6 +199,7 @@ async fn integrations_endpoints_mask_id_and_never_expose_secret() {
     assert!(list_str.contains("PAR_...5678"));
 
     let del_resp = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("DELETE")
@@ -209,4 +210,26 @@ async fn integrations_endpoints_mask_id_and_never_expose_secret() {
         .await
         .expect("response");
     assert_eq!(del_resp.status(), StatusCode::NO_CONTENT);
+
+    let li_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/integrations")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    r#"{"provider":"linkedin","client_id":"li_client_12345678","client_secret":"li_secret_abc","skip_verify":true}"#,
+                ))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(li_resp.status(), StatusCode::OK);
+    let li_bytes = axum::body::to_bytes(li_resp.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    let li_str = String::from_utf8_lossy(&li_bytes);
+    assert!(!li_str.contains("li_secret_abc"));
+    assert!(li_str.contains("li_c...5678"));
 }

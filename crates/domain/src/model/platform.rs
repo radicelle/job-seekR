@@ -22,6 +22,7 @@ pub enum Platform {
     Arbeitnow,
     Jobicy,
     Adzuna,
+    RemoteOk,
 }
 
 /// Rich metadata for a French pure-player job platform.
@@ -51,6 +52,7 @@ impl Platform {
             Self::Arbeitnow,
             Self::Jobicy,
             Self::Adzuna,
+            Self::RemoteOk,
         ]
     }
 
@@ -68,6 +70,7 @@ impl Platform {
             Self::Arbeitnow => "arbeitnow",
             Self::Jobicy => "jobicy",
             Self::Adzuna => "adzuna",
+            Self::RemoteOk => "remote_ok",
         }
     }
 
@@ -85,6 +88,7 @@ impl Platform {
             Self::Arbeitnow => "Arbeitnow",
             Self::Jobicy => "Jobicy",
             Self::Adzuna => "Adzuna",
+            Self::RemoteOk => "RemoteOK",
         }
     }
 
@@ -102,6 +106,7 @@ impl Platform {
             Self::Arbeitnow => "https://www.arbeitnow.com",
             Self::Jobicy => "https://jobicy.com",
             Self::Adzuna => "https://www.adzuna.fr",
+            Self::RemoteOk => "https://remoteok.com",
         }
     }
 
@@ -119,6 +124,7 @@ impl Platform {
             Self::Arbeitnow => "European & remote tech job board",
             Self::Jobicy => "Remote-first jobs open to France & Europe",
             Self::Adzuna => "French job aggregator (official API)",
+            Self::RemoteOk => "Global remote software & tech jobs",
         }
     }
 
@@ -156,6 +162,7 @@ impl FromStr for Platform {
             "arbeitnow" => Ok(Self::Arbeitnow),
             "jobicy" => Ok(Self::Jobicy),
             "adzuna" => Ok(Self::Adzuna),
+            "remote_ok" | "remoteok" => Ok(Self::RemoteOk),
             other => Err(DomainError::UnknownPlatform {
                 slug: other.to_string(),
             }),
