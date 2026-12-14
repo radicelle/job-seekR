@@ -2,12 +2,13 @@ use jobseekr_domain::model::job::{ContractType, ExperienceLevel, RemotePolicy};
 use jobseekr_domain::model::platform::Platform;
 use jobseekr_domain::model::scrape::ScrapeStatus;
 use jobseekr_domain::ports::JobScraper;
+use jobseekr_infrastructure::scrapers::geo::FrenchGeoResolver;
 use jobseekr_infrastructure::scrapers::http_client::HttpScraperClient;
 use jobseekr_infrastructure::scrapers::platforms::{
     apec, cadremploi, france_travail, freework, hellowork, linkedin, meteojob,
     welcome_to_the_jungle,
 };
-use wiremock::matchers::method;
+use wiremock::matchers::{method, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn json_ld_fixture(title: &str, company: &str, city: &str, contract: &str, remote: &str) -> String {
@@ -328,4 +329,51 @@ async fn hellowork_and_meteojob_cards_extract_real_company_and_url() {
     assert_eq!(ft_out.offers[0].company.name, "SERA");
     assert_eq!(ft_out.offers[0].location.department.as_deref(), Some("69"));
     assert_eq!(ft_out.offers[0].location.city, "Lyon 3e Arrondissement");
+}
+
+#[tokio::test]
+async fn france_travail_and_freework_resolve_french_commune_via_geo_api() {
+    let geo_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"[{"code":"14118","nom":"Caen","departement":{"code":"14","nom":"Calvados"},"region":{"code":"28","nom":"Normandie"}}]"#,
+        ))
+        .mount(&geo_server)
+        .await;
+
+    let http = HttpScraperClient::new();
+    let geo = FrenchGeoResolver::with_base_url(geo_server.uri(), http.clone());
+
+    let ft_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(query_param("lieux", "14118"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"<!DOCTYPE html><ul><li class="result"><a href="/offres/1"><h2>Dev Rust</h2></a><p class="company">ACME - 14 - Caen</p></li></ul>"#,
+        ))
+        .mount(&ft_server)
+        .await;
+
+    let ft_out = france_travail(ft_server.uri(), http.clone())
+        .with_geo(geo.clone())
+        .scrape(Some("Rust"), Some("Caen"))
+        .await;
+    assert_eq!(ft_out.offers.len(), 1);
+    assert_eq!(ft_out.offers[0].location.city, "Caen");
+    assert_eq!(ft_out.offers[0].location.department.as_deref(), Some("14"));
+
+    let freework_server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(query_param("locationKeys", "fr~normandie~calvados~caen"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"[{"id":99,"title":"Dev Rust Caen","slug":"dev-rust-caen","location":{"locality":"Caen","postalCode":"14000"},"company":{"name":"NormandyTech"}}]"#,
+        ))
+        .mount(&freework_server)
+        .await;
+
+    let freework_out = freework(freework_server.uri(), http)
+        .with_geo(geo)
+        .scrape(Some("Rust"), Some("Caen"))
+        .await;
+    assert_eq!(freework_out.offers.len(), 1);
+    assert_eq!(freework_out.offers[0].location.city, "Caen");
 }

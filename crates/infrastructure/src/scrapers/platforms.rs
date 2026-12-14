@@ -3,6 +3,7 @@ use jobseekr_domain::model::platform::Platform;
 use jobseekr_domain::model::scrape::ScrapeStatus;
 use jobseekr_domain::ports::{JobScraper, ScraperOutcome};
 
+use crate::scrapers::geo::FrenchGeoResolver;
 use crate::scrapers::http_client::{FetchResult, HttpScraperClient};
 use crate::scrapers::json_ld::{
     extract_freework_json_offers, extract_jobs_from_html, extract_linkedin_guest_cards,
@@ -24,11 +25,22 @@ pub struct PlatformScraperConfig {
 pub struct FrenchPlatformScraper {
     config: PlatformScraperConfig,
     http: HttpScraperClient,
+    geo: Option<FrenchGeoResolver>,
 }
 
 impl FrenchPlatformScraper {
     pub fn new(config: PlatformScraperConfig, http: HttpScraperClient) -> Self {
-        Self { config, http }
+        Self {
+            config,
+            http,
+            geo: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_geo(mut self, geo: FrenchGeoResolver) -> Self {
+        self.geo = Some(geo);
+        self
     }
 
     pub fn build_search_url(&self, query: Option<&str>, location: Option<&str>) -> String {
@@ -60,7 +72,16 @@ impl JobScraper for FrenchPlatformScraper {
     }
 
     async fn scrape(&self, query: Option<&str>, location: Option<&str>) -> ScraperOutcome {
-        let url = self.build_search_url(query, location);
+        let resolved_loc = if self.config.platform == Platform::FranceTravail
+            && let Some(geo) = &self.geo
+            && let Some(loc) = location
+        {
+            geo.resolve(loc).await.map(|c| c.insee_code)
+        } else {
+            None
+        };
+        let effective_loc = resolved_loc.as_deref().or(location);
+        let url = self.build_search_url(query, effective_loc);
         match self.http.fetch_html(&url).await {
             FetchResult::Html(html) => {
                 let offers = extract_jobs_from_html(
@@ -164,6 +185,7 @@ impl JobScraper for LinkedInScraper {
 pub struct FreeWorkApiScraper {
     base_url: String,
     http: HttpScraperClient,
+    geo: Option<FrenchGeoResolver>,
 }
 
 impl FreeWorkApiScraper {
@@ -171,10 +193,17 @@ impl FreeWorkApiScraper {
         Self {
             base_url: base_url.into(),
             http,
+            geo: None,
         }
     }
 
-    pub fn build_search_url(&self, query: Option<&str>) -> String {
+    #[must_use]
+    pub fn with_geo(mut self, geo: FrenchGeoResolver) -> Self {
+        self.geo = Some(geo);
+        self
+    }
+
+    pub fn build_search_url(&self, query: Option<&str>, location_key: Option<&str>) -> String {
         let base = self.base_url.trim_end_matches('/');
         let mut url_str = format!("{base}/api/job_postings");
         if let Ok(mut parsed) = url::Url::parse(&url_str) {
@@ -183,6 +212,9 @@ impl FreeWorkApiScraper {
                 pairs.append_pair("itemsPerPage", "25");
                 if let Some(q) = query.map(str::trim).filter(|s| !s.is_empty()) {
                     pairs.append_pair("search", q);
+                }
+                if let Some(key) = location_key.map(str::trim).filter(|s| !s.is_empty()) {
+                    pairs.append_pair("locationKeys", key);
                 }
             }
             url_str = parsed.to_string();
@@ -197,8 +229,15 @@ impl JobScraper for FreeWorkApiScraper {
         Platform::FreeWork
     }
 
-    async fn scrape(&self, query: Option<&str>, _location: Option<&str>) -> ScraperOutcome {
-        let url = self.build_search_url(query);
+    async fn scrape(&self, query: Option<&str>, location: Option<&str>) -> ScraperOutcome {
+        let location_key = if let Some(geo) = &self.geo
+            && let Some(loc) = location
+        {
+            geo.resolve(loc).await.map(|c| c.freework_key)
+        } else {
+            None
+        };
+        let url = self.build_search_url(query, location_key.as_deref());
         match self.http.fetch_json(&url).await {
             FetchResult::Html(body) => {
                 let mut offers = extract_freework_json_offers(&body, &self.base_url);
